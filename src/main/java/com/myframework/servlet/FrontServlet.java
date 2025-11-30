@@ -1,10 +1,25 @@
 package com.myframework.servlet;
 
 import java.io.*;
+import java.util.List;
+import com.myframework.util.ControllerScanner;
+
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 
 public class FrontServlet extends HttpServlet {
+
+      @Override
+    public void init() throws ServletException {
+        super.init();
+
+        System.out.println("🔧 Initialisation FrontServlet...");
+
+        ControllerScanner scanner = new ControllerScanner();
+        List<Class<?>> controllers = scanner.scan();
+
+        System.out.println("📌 Nombre de controllers trouvés : " + controllers.size());
+    }
 
     @Override
     protected void service(HttpServletRequest request, HttpServletResponse response)
