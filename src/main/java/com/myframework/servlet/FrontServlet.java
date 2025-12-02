@@ -148,6 +148,7 @@ public class FrontServlet extends HttpServlet {
             }
         }
         out.println("</td></tr>");
+        out.println("        <tr><td>Type de retour</td><td>" + method.getReturnType().getSimpleName() + "</td></tr>");
         
         out.println("        </table>");
         // Afficher toutes les URLs mappées
