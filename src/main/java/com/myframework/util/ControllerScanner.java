@@ -1,19 +1,22 @@
 package com.myframework.util;
 
-import com.myframework.annotation.*;
+import com.myframework.annotation.Controller;
+import com.myframework.annotation.Url;
 
 import java.io.File;
+import java.lang.reflect.Method;
 import java.net.URL;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.*;
 
 public class ControllerScanner {
+
+    public Map<String, Method> urlMethodMap = new HashMap<>();
+    public Map<Class<?>, Object> controllerInstances = new HashMap<>();
 
     public List<Class<?>> scan() {
         List<Class<?>> result = new ArrayList<>();
 
         try {
-            // Récupérer la racine du classpath (target/classes)
             ClassLoader cl = Thread.currentThread().getContextClassLoader();
             URL root = cl.getResource("");
 
@@ -33,10 +36,16 @@ public class ControllerScanner {
     }
 
     private void scanDirectory(File dir, String packageName, List<Class<?>> found) {
-        for (File file : dir.listFiles()) {
+
+        File[] files = dir.listFiles();
+        if (files == null) return;
+
+        for (File file : files) {
 
             if (file.isDirectory()) {
-                String newPackage = packageName + file.getName() + ".";
+                String newPackage = packageName.isEmpty()
+                        ? file.getName() + "."
+                        : packageName + file.getName() + ".";
                 scanDirectory(file, newPackage, found);
 
             } else if (file.getName().endsWith(".class")) {
@@ -49,9 +58,27 @@ public class ControllerScanner {
                     if (clazz.isAnnotationPresent(Controller.class)) {
                         System.out.println("✔ Controller détecté : " + fullClassName);
                         found.add(clazz);
+
+                        
+                        // Créer instance du controller
+                        Object controllerInstance = clazz.getDeclaredConstructor().newInstance();
+                        controllerInstances.put(clazz, controllerInstance);
+
+                // Lire les méthodes @Url
+                for (Method m : clazz.getDeclaredMethods()) {
+                    if (m.isAnnotationPresent(Url.class)) {
+                        Url annotation = m.getAnnotation(Url.class);
+                        String url = annotation.value();
+
+                        System.out.println(" → URL détectée : " + url + " → Méthode : " + m.getName());
+
+                        urlMethodMap.put(url, m);
+                    }
+                 }
                     }
 
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                }
             }
         }
     }
