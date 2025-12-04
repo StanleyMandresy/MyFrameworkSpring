@@ -9,13 +9,13 @@ import java.util.Map;
 import com.myframework.util.ControllerScanner;
 import com.myframework.annotation.Controller;
 import com.myframework.annotation.Url;
+import com.myframework.core.ModelView;
 
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 
 public class FrontServlet extends HttpServlet {
-    
-    @Override
+     @Override
     public void init() throws ServletException {
         super.init();
 
@@ -25,79 +25,119 @@ public class FrontServlet extends HttpServlet {
         // Créer le mapping URL -> {classe, méthode}
         Map<String, Method> urlMappings = new HashMap<>();
         Map<String, Class<?>> urlClasses = new HashMap<>();
+        Map<String, Object> controllerInstances = new HashMap<>();
 
         for (Class<?> clazz : controllers) {
-            // Parcourir toutes les méthodes annotées @Url
-            for (Method method : clazz.getDeclaredMethods()) {
-                if (method.isAnnotationPresent(Url.class)) {
-                    Url annotation = method.getAnnotation(Url.class);
-                    String url = normalizePath(annotation.value()).toLowerCase();
-                    
-                    urlMappings.put(url, method);
-                    urlClasses.put(url, clazz);
-                    
-                    System.out.println("📌 Mapping : " + url + " → " + 
-                        clazz.getSimpleName() + "." + method.getName());
+            try {
+                // Créer une instance du contrôleur
+                Object instance = clazz.getDeclaredConstructor().newInstance();
+                
+                // Parcourir toutes les méthodes annotées @Url
+                for (Method method : clazz.getDeclaredMethods()) {
+                    if (method.isAnnotationPresent(com.myframework.annotation.Url.class)) {
+                        com.myframework.annotation.Url annotation = method.getAnnotation(com.myframework.annotation.Url.class);
+                        String url = normalizePath(annotation.value()).toLowerCase();
+                        
+                        urlMappings.put(url, method);
+                        urlClasses.put(url, clazz);
+                        controllerInstances.put(url, instance);
+                        
+                        System.out.println("📌 Mapping : " + url + " → " + 
+                            clazz.getSimpleName() + "." + method.getName());
+                    }
                 }
+            } catch (Exception e) {
+                e.printStackTrace();
             }
         }
 
         // Stocker dans le ServletContext
         getServletContext().setAttribute("urlMappings", urlMappings);
         getServletContext().setAttribute("urlClasses", urlClasses);
+        getServletContext().setAttribute("controllerInstances", controllerInstances);
 
-        System.out.println("✅ Initialisation terminée : " + urlMappings.size() + " URLs mappées");
+        System.out.println("✅ Sprint 4 - Initialisation terminée : " + urlMappings.size() + " URLs mappées");
     }
 
     @Override
-    protected void service(HttpServletRequest request, HttpServletResponse response)
-            throws ServletException, IOException {
+protected void service(HttpServletRequest request, HttpServletResponse response)
+        throws ServletException, IOException {
 
-        response.setContentType("text/html");
-       
-        String path = request.getPathInfo(); 
-        if (path == null || path.equals("/") || path.isEmpty()) {
-            path = "/index";
-        }
-
-        // Normaliser le chemin (comme dans l'ancien code)
-        String cleanPath = normalizePath(path).toLowerCase();
-        System.out.println("🔍 URL demandée: " + cleanPath);
-        
-        // Récupérer les mappings
-        @SuppressWarnings("unchecked")
-        Map<String, Method> urlMappings = (Map<String, Method>) getServletContext().getAttribute("urlMappings");
-        @SuppressWarnings("unchecked")
-        Map<String, Class<?>> urlClasses = (Map<String, Class<?>>) getServletContext().getAttribute("urlClasses");
-
-        // DEBUG: Afficher toutes les URLs disponibles
-        if (urlMappings != null) {
-            System.out.println("📋 URLs disponibles: " + urlMappings.keySet());
-        }
-
-        // VÉRIFIER D'ABORD SI C'EST UNE URL MAPPÉE
-        if (urlMappings != null && urlMappings.containsKey(cleanPath)) {
-            System.out.println("✅ URL trouvée dans les contrôleurs!");
-            displayMappingInfo(cleanPath, urlClasses.get(cleanPath), urlMappings.get(cleanPath), response);
-            return; // IMPORTANT: sortir immédiatement
-        }
-
-        System.out.println("➡️ Aucun contrôleur, recherche de fichiers...");
-        
-        // SPRINT 1: Chercher les fichiers HTML
-        // Note: passer cleanPath sans le premier slash pour les fichiers
-        String filePath = cleanPath.startsWith("/") ? cleanPath.substring(1) : cleanPath;
-        
-        if (serveFromResources(filePath, request, response)) {
-            return;
-        }
-     
-        if (serveFromWebapp(filePath, request, response)) {
-            return;
-        }
-      
-        serveDynamicContent(filePath, response);
+    String path = request.getPathInfo(); 
+    if (path == null || path.equals("/") || path.isEmpty()) {
+        path = "/index";
     }
+
+    String cleanPath = normalizePath(path);
+    System.out.println("🔍 URL demandée: " + cleanPath);
+    
+    // Récupérer les mappings
+    @SuppressWarnings("unchecked")
+    Map<String, Method> urlMappings = (Map<String, Method>) getServletContext().getAttribute("urlMappings");
+    @SuppressWarnings("unchecked")
+    Map<String, Class<?>> urlClasses = (Map<String, Class<?>>) getServletContext().getAttribute("urlClasses");
+    @SuppressWarnings("unchecked")
+    Map<String, Object> controllerInstances = (Map<String, Object>) getServletContext().getAttribute("controllerInstances");
+
+    // VÉRIFIER SI C'EST UNE URL MAPPÉE
+    if (urlMappings != null && urlMappings.containsKey(cleanPath)) {
+        System.out.println("✅ Contrôleur trouvé, exécution...");
+        
+        try {
+            // Récupérer les éléments nécessaires
+            Method method = urlMappings.get(cleanPath);
+            Object controllerInstance = controllerInstances.get(cleanPath);
+            
+            // Exécuter la méthode du contrôleur
+            Object result = method.invoke(controllerInstance);
+           if (result instanceof ModelView) {
+    ModelView modelView = (ModelView) result;
+
+    String viewName = modelView.getView();
+
+    // Ajouter automatiquement .jsp si absent
+    if (!viewName.endsWith(".jsp")) {
+        viewName += ".jsp";
+    }
+
+    // Construire le chemin complet vers WEB-INF/view/
+    String viewPath = "/WEB-INF/views/" + viewName;
+
+    System.out.println("🔄 Forward vers : " + viewPath);
+
+    RequestDispatcher dispatcher = request.getRequestDispatcher(viewPath);
+    dispatcher.forward(request, response);
+    return;
+} 
+            // SPRINT 4 : Gérer le retour ModelView
+           else if (result instanceof String) {
+                // SPRINT 3 : Afficher le mapping (comportement précédent)
+                System.out.println("📋 Sprint 3 - String retourné, affichage mapping");
+                displayMappingInfo(cleanPath, urlClasses.get(cleanPath), method, response);
+                return;
+                
+            } else {
+                // Autre type de retour
+                response.setContentType("text/html");
+                PrintWriter out = response.getWriter();
+                out.println("<html><body>");
+                out.println("<h1>Résultat du contrôleur</h1>");
+                out.println("<p>Type retour: " + result.getClass().getSimpleName() + "</p>");
+                out.println("<p>Valeur: " + result + "</p>");
+                out.println("</body></html>");
+                return;
+            }
+            
+        } catch (Exception e) {
+            throw new ServletException("Erreur lors de l'exécution du contrôleur", e);
+        }
+    }
+
+    System.out.println("➡️ Aucun contrôleur, recherche de fichiers...");
+    
+    // SPRINT 1: Chercher les fichiers HTML (uniquement si pas de contrôleur)
+    handleStaticFiles(cleanPath, request, response);
+}
 
     // NOUVELLE MÉTHODE POUR AFFICHER LES INFORMATIONS
     private void displayMappingInfo(String url, Class<?> clazz, Method method, HttpServletResponse response) 
@@ -179,71 +219,70 @@ public class FrontServlet extends HttpServlet {
     }
 
     // CORRECTION DE normalizePath() pour garder le slash initial
-    private String normalizePath(String path) {
+     private String normalizePath(String path) {
         if (path == null || path.isEmpty()) {
             return "/";
         }
         String clean = path.startsWith("/") ? path : "/" + path;
-        // Supprimer le slash de fin si présent
         if (clean.endsWith("/") && clean.length() > 1) {
             clean = clean.substring(0, clean.length() - 1);
         }
         return clean;
     }
 
-    private boolean serveFromResources(String cleanPath, HttpServletRequest request, HttpServletResponse response) {
-        try {
-            // Ne pas ajouter .html si le chemin se termine déjà par .html
-            String resourcePath;
-            if (cleanPath.endsWith(".html")) {
-                resourcePath = "/pages/" + cleanPath;
-            } else {
-                resourcePath = "/pages/" + cleanPath + ".html";
-            }
-            
-            InputStream resourceStream = getClass().getClassLoader().getResourceAsStream(resourcePath);
-            
-            if (resourceStream != null) {
-                BufferedReader reader = new BufferedReader(new InputStreamReader(resourceStream));
-                PrintWriter out = response.getWriter();
-                
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    out.println(line);
-                }
-                
-                reader.close();
-                resourceStream.close();
-                return true;
-            }
-        } catch (IOException e) {
-            e.printStackTrace();
+  
+private boolean serveFromResources(String cleanPath, HttpServletRequest request, HttpServletResponse response) {
+    try {
+        // Ne modifier le chemin QUE si ce n'est ni .html ni .jsp
+        String resourcePath;
+        if (cleanPath.endsWith(".html") || cleanPath.endsWith(".jsp")) {
+            resourcePath = "/pages/" + cleanPath;
+        } else {
+            resourcePath = "/pages/" + cleanPath + ".html";
         }
-        return false;
-    }
-
-    private boolean serveFromWebapp(String cleanPath, HttpServletRequest request, HttpServletResponse response) {
-        try {
-            // Ne pas ajouter .html si le chemin se termine déjà par .html
-            String webappPath;
-            if (cleanPath.endsWith(".html")) {
-                webappPath = "/" + cleanPath;
-            } else {
-                webappPath = "/" + cleanPath + ".html";
+        
+        InputStream resourceStream = getClass().getClassLoader().getResourceAsStream(resourcePath);
+        
+        if (resourceStream != null) {
+            BufferedReader reader = new BufferedReader(new InputStreamReader(resourceStream));
+            PrintWriter out = response.getWriter();
+            
+            String line;
+            while ((line = reader.readLine()) != null) {
+                out.println(line);
             }
             
-            RequestDispatcher dispatcher = request.getRequestDispatcher(webappPath);
-            
-            if (dispatcher != null) {
-                dispatcher.forward(request, response);
-                return true;
-            }
-        } catch (Exception e) {
-            // Silencieux
+            reader.close();
+            resourceStream.close();
+            return true;
         }
-        return false;
+    } catch (IOException e) {
+        e.printStackTrace();
     }
+    return false;
+}
 
+private boolean serveFromWebapp(String cleanPath, HttpServletRequest request, HttpServletResponse response) {
+    try {
+        // Ne modifier le chemin QUE si ce n'est ni .html ni .jsp
+        String webappPath;
+        if (cleanPath.endsWith(".html") || cleanPath.endsWith(".jsp")) {
+            webappPath = "/" + cleanPath;
+        } else {
+            webappPath = "/" + cleanPath + ".html";
+        }
+        
+        RequestDispatcher dispatcher = request.getRequestDispatcher(webappPath);
+        
+        if (dispatcher != null) {
+            dispatcher.forward(request, response);
+            return true;
+        }
+    } catch (Exception e) {
+        // Silencieux
+    }
+    return false;
+}
     private void serveDynamicContent(String cleanPath, HttpServletResponse response) throws IOException {
         PrintWriter out = response.getWriter();
         out.println("<!DOCTYPE html>");
@@ -258,4 +297,40 @@ public class FrontServlet extends HttpServlet {
         out.println("</body>");
         out.println("</html>");
     }
+   private void handleStaticFiles(String cleanPath, HttpServletRequest request, HttpServletResponse response) 
+    throws IOException, ServletException {
+
+    // Extraire le chemin sans le slash initial pour les fichiers
+    String filePath = cleanPath.startsWith("/") ? cleanPath.substring(1) : cleanPath;
+    
+    System.out.println("📁 Recherche fichier statique pour: " + filePath);
+     if (filePath.toLowerCase().startsWith("web-inf")) {
+        System.out.println("⛔ Tentative d'accès direct à WEB-INF bloquée");
+        response.sendError(404);
+        return;
+    }
+    
+    if (filePath.endsWith(".jsp")) {
+        System.out.println("🔄 Forward direct vers JSP: " + filePath);
+        RequestDispatcher dispatcher = request.getRequestDispatcher("/" + filePath);
+        if (dispatcher != null) {
+            dispatcher.forward(request, response);
+            return;
+        }
+    }
+    
+    // 2. Chercher dans les ressources (/pages/)
+    if (serveFromResources(filePath, request, response)) {
+        return;
+    }
+    
+    // 3. Chercher dans webapp
+    if (serveFromWebapp(filePath, request, response)) {
+        return;
+    }
+    
+    // 4. Si rien trouvé
+    System.out.println("❌ Fichier non trouvé: " + filePath);
+    serveDynamicContent(filePath, response);
+}
 }
