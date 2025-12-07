@@ -5,6 +5,7 @@ import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.myframework.util.ControllerScanner;
 import com.myframework.annotation.Controller;
@@ -58,8 +59,7 @@ public class FrontServlet extends HttpServlet {
 
         System.out.println("✅ Sprint 4 - Initialisation terminée : " + urlMappings.size() + " URLs mappées");
     }
-
-    @Override
+@Override
 protected void service(HttpServletRequest request, HttpServletResponse response)
         throws ServletException, IOException {
 
@@ -79,45 +79,77 @@ protected void service(HttpServletRequest request, HttpServletResponse response)
     @SuppressWarnings("unchecked")
     Map<String, Object> controllerInstances = (Map<String, Object>) getServletContext().getAttribute("controllerInstances");
 
-    // VÉRIFIER SI C'EST UNE URL MAPPÉE
-    if (urlMappings != null && urlMappings.containsKey(cleanPath)) {
-        System.out.println("✅ Contrôleur trouvé, exécution...");
-        
-        try {
-            // Récupérer les éléments nécessaires
-            Method method = urlMappings.get(cleanPath);
-            Object controllerInstance = controllerInstances.get(cleanPath);
-            
-            // Exécuter la méthode du contrôleur
-            Object result = method.invoke(controllerInstance);
-           if (result instanceof ModelView) {
-    ModelView modelView = (ModelView) result;
-
-    String viewName = modelView.getView();
-
-    // Ajouter automatiquement .jsp si absent
-    if (!viewName.endsWith(".jsp")) {
-        viewName += ".jsp";
+    // SPRINT 6 : Détection des URLs avec ID
+    String matchedUrl = null;
+    String extractedId = null;
+    boolean isUrlWithId = false;
+    
+    if (urlMappings != null) {
+        // 1. Chercher correspondance exacte
+        if (urlMappings.containsKey(cleanPath)) {
+            matchedUrl = cleanPath;
+        }
+        // 2. Vérifier si c'est une URL avec ID
+        else {
+            matchedUrl = findUrlWithId(cleanPath, urlMappings.keySet());
+            if (matchedUrl != null) {
+                extractedId = extractIdFromUrl(cleanPath, matchedUrl);
+                isUrlWithId = true;
+                System.out.println("🎯 URL avec ID détectée: " + matchedUrl + " → ID: " + extractedId);
+            }
+        }
     }
 
-    // Construire le chemin complet vers WEB-INF/view/
-    String viewPath = "/WEB-INF/views/" + viewName;
-
-    System.out.println("🔄 Forward vers : " + viewPath);
-
-    RequestDispatcher dispatcher = request.getRequestDispatcher(viewPath);
-    dispatcher.forward(request, response);
-    return;
-} 
-            // SPRINT 4 : Gérer le retour ModelView
-           else if (result instanceof String) {
-                // SPRINT 3 : Afficher le mapping (comportement précédent)
-                System.out.println("📋 Sprint 3 - String retourné, affichage mapping");
-                displayMappingInfo(cleanPath, urlClasses.get(cleanPath), method, response);
-                return;
+    if (matchedUrl != null) {
+        System.out.println("✅ Contrôleur trouvé: " + matchedUrl);
+        
+        try {
+            Method method = urlMappings.get(matchedUrl);
+            Object controllerInstance = controllerInstances.get(matchedUrl);
+            
+            // SPRINT 6 : Si URL avec ID, forcer l'affichage des infos avec ID
+            if (isUrlWithId) {
+                System.out.println("📌 Traitement spécial pour URL avec ID");
+                extractedId = extractIdFromUrl(cleanPath, matchedUrl);
+                request.setAttribute("id", extractedId);
                 
-            } else {
-                // Autre type de retour
+                // Exécuter la méthode
+                Object result = method.invoke(controllerInstance);
+                
+                // Afficher toujours les informations avec ID
+                displayMappingInfoWithId(cleanPath, urlClasses.get(matchedUrl), 
+                                       method, extractedId, result, response);
+                return;
+            }
+            
+            // Sinon, traitement normal
+            Object result = method.invoke(controllerInstance);
+            
+            if (result instanceof ModelView) {
+                ModelView modelView = (ModelView) result;
+                Map<String, Object> data = modelView.getData();        
+                String viewName = modelView.getView();
+
+                if (!viewName.endsWith(".jsp")) {
+                    viewName += ".jsp";
+                }
+                
+                for (Map.Entry<String, Object> entry : data.entrySet()) {
+                    request.setAttribute(entry.getKey(), entry.getValue());
+                }
+                
+                String viewPath = "/WEB-INF/views/" + viewName;
+                System.out.println("🔄 Forward vers : " + viewPath);
+
+                RequestDispatcher dispatcher = request.getRequestDispatcher(viewPath);
+                dispatcher.forward(request, response);
+                return;
+            } 
+            else if (result instanceof String) {
+                displayMappingInfo(cleanPath, urlClasses.get(matchedUrl), method, response);
+                return;
+            } 
+            else {
                 response.setContentType("text/html");
                 PrintWriter out = response.getWriter();
                 out.println("<html><body>");
@@ -129,13 +161,11 @@ protected void service(HttpServletRequest request, HttpServletResponse response)
             }
             
         } catch (Exception e) {
-            throw new ServletException("Erreur lors de l'exécution du contrôleur", e);
+            throw new ServletException("Erreur lors de l'exécution", e);
         }
     }
 
     System.out.println("➡️ Aucun contrôleur, recherche de fichiers...");
-    
-    // SPRINT 1: Chercher les fichiers HTML (uniquement si pas de contrôleur)
     handleStaticFiles(cleanPath, request, response);
 }
 
@@ -332,5 +362,98 @@ private boolean serveFromWebapp(String cleanPath, HttpServletRequest request, Ht
     // 4. Si rien trouvé
     System.out.println("❌ Fichier non trouvé: " + filePath);
     serveDynamicContent(filePath, response);
+}
+// SPRINT 6 : Chercher une URL qui correspond à un pattern avec ID
+private String findUrlWithId(String requestedPath, Set<String> availableUrls) {
+    // Format attendu: /motif/123 où motif est dans availableUrls
+    String[] parts = requestedPath.split("/");
+    
+    if (parts.length >= 2) {
+        // Reconstruire le motif sans le dernier segment (qui est l'ID)
+        String basePath = "";
+        for (int i = 1; i < parts.length - 1; i++) {
+            basePath += "/" + parts[i];
+        }
+        
+        if (basePath.isEmpty()) {
+            basePath = "/";
+        }
+        
+        System.out.println("🔍 Recherche motif: " + basePath + " pour URL: " + requestedPath);
+        
+        // Vérifier si le motif existe
+        if (availableUrls.contains(basePath)) {
+            // Vérifier si le dernier segment est un nombre (ID)
+            String lastPart = parts[parts.length - 1];
+            if (lastPart.matches("\\d+")) { // Vérifie si c'est un nombre
+                System.out.println("✅ Motif trouvé: " + basePath + " avec ID: " + lastPart);
+                return basePath;
+            }
+        }
+    }
+    
+    return null;
+}
+
+// SPRINT 6 : Extraire l'ID de l'URL
+private String extractIdFromUrl(String requestedPath, String matchedUrl) {
+    String[] requestedParts = requestedPath.split("/");
+    String[] matchedParts = matchedUrl.split("/");
+    
+    if (requestedParts.length == matchedParts.length + 1) {
+        // Le dernier segment de requestedPath est l'ID
+        return requestedParts[requestedParts.length - 1];
+    }
+    
+    return null;
+}
+
+// SPRINT 6 : Afficher les informations avec ID (pour tout type de retour)
+private void displayMappingInfoWithId(String url, Class<?> clazz, Method method, 
+                                     String id, Object methodResult, HttpServletResponse response) 
+        throws IOException {
+    
+    response.setContentType("text/html;charset=UTF-8");
+    PrintWriter out = response.getWriter();
+    
+    out.println("<!DOCTYPE html>");
+    out.println("<html>");
+    out.println("<head>");
+    out.println("    <meta charset=\"UTF-8\">");
+    out.println("    <title>URL avec ID - " + id + "</title>");
+    out.println("    <style>");
+    out.println("        body { font-family: Arial, sans-serif; margin: 40px; }");
+    out.println("        .container { max-width: 800px; margin: 0 auto; }");
+    out.println("        .id-box { color: #d63384; padding: 15px; background: #fff0f5; border: 1px solid #ffd0e0; }");
+    out.println("        .info { padding: 15px; background: #f0f8ff; border: 1px solid #d0e0ff; margin-top: 20px; }");
+    out.println("        table { width: 100%; border-collapse: collapse; margin: 10px 0; }");
+    out.println("        th, td { padding: 10px; border: 1px solid #ddd; text-align: left; }");
+    out.println("        th { background: #f5f5f5; }");
+    out.println("    </style>");
+    out.println("</head>");
+    out.println("<body>");
+    out.println("    <div class=\"container\">");
+    out.println("    <h1>URL avec ID détectée</h1>");
+    
+    out.println("    <div class=\"id-box\">");
+    out.println("        <h2>ID extrait : " + id + "</h2>");
+    out.println("        <p>URL : " + url + "</p>");
+    out.println("    </div>");
+    
+    out.println("    <div class=\"info\">");
+    out.println("        <h3>Informations :</h3>");
+    out.println("        <table>");
+    out.println("        <tr><th>Élément</th><th>Valeur</th></tr>");
+    out.println("        <tr><td>ID</td><td>" + id + "</td></tr>");
+    out.println("        <tr><td>Type ID</td><td>" + (id.matches("\\d+") ? "Nombre" : "Texte") + "</td></tr>");
+    out.println("        <tr><td>Controller</td><td>" + clazz.getSimpleName() + "</td></tr>");
+    out.println("        <tr><td>Méthode</td><td>" + method.getName() + "()</td></tr>");
+    out.println("        <tr><td>Type retour</td><td>" + method.getReturnType().getSimpleName() + "</td></tr>");
+    out.println("        </table>");
+    out.println("    </div>");
+    
+    out.println("    </div>");
+    out.println("</body>");
+    out.println("</html>");
 }
 }
