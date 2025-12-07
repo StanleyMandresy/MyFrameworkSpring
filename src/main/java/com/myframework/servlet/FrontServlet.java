@@ -2,7 +2,7 @@ package com.myframework.servlet;
 
 import java.io.*;
 import java.lang.reflect.Method;
-import java.util.ArrayList;
+
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
@@ -10,8 +10,7 @@ import java.util.Map;
 import java.util.Set;
 
 import com.myframework.util.ControllerScanner;
-import com.myframework.annotation.Controller;
-import com.myframework.annotation.Url;
+
 import com.myframework.core.ModelView;
 
 import jakarta.servlet.*;
@@ -75,67 +74,177 @@ public class FrontServlet extends HttpServlet {
 
         String path = extractRequestPath(request);
         String cleanPath = normalizePath(path);
-        System.out.println("URL demandee: " + cleanPath);
+        System.out.println("URL demandée: " + cleanPath);
 
-        Map<String, Method> urlMappings = getUrlMappings();
-        if (urlMappings == null) {
-            handleStaticFiles(cleanPath, request, response);
-            return;
-        }
-
-        if (urlMappings.containsKey(cleanPath)) {
-            handleControllerRequest(cleanPath, request, response);
+        // Chercher le contrôleur correspondant
+        ControllerMatch match = findControllerMatch(cleanPath);
+        
+        if (match.matchedUrl != null) {
+            handleControllerRequest(match, request, response);
         } else {
             handleStaticFiles(cleanPath, request, response);
         }
     }
 
-    private String extractRequestPath(HttpServletRequest request) {
-        String path = request.getPathInfo();
-        if (path == null) {
-            path = request.getServletPath();
+    // Classe interne pour stocker le résultat de la recherche
+    private static class ControllerMatch {
+        String matchedUrl;
+        String extractedId;
+        
+        ControllerMatch(String matchedUrl, String extractedId) {
+            this.matchedUrl = matchedUrl;
+            this.extractedId = extractedId;
         }
-        if (path == null || path.equals("/") || path.isEmpty()) {
-            return "/index";
-        }
-        return path;
     }
 
-    private void handleControllerRequest(String url, HttpServletRequest request,
+    private ControllerMatch findControllerMatch(String requestedPath) {
+        Map<String, Method> urlMappings = getUrlMappings();
+        if (urlMappings == null) {
+            return new ControllerMatch(null, null);
+        }
+
+        // 1. Chercher correspondance exacte
+        if (urlMappings.containsKey(requestedPath)) {
+            return new ControllerMatch(requestedPath, null);
+        }
+
+        // 2. Chercher pattern avec ID (format: /motif/id)
+        String matchedUrl = findUrlWithId(requestedPath, urlMappings.keySet());
+        if (matchedUrl != null) {
+            String extractedId = extractIdFromUrl(requestedPath, matchedUrl);
+            return new ControllerMatch(matchedUrl, extractedId);
+        }
+
+        return new ControllerMatch(null, null);
+    }
+
+    private String findUrlWithId(String requestedPath, Set<String> availableUrls) {
+        for (String pattern : availableUrls) {
+            if (isUrlWithIdPattern(requestedPath, pattern)) {
+                System.out.println("Pattern avec ID trouvé: " + pattern);
+                return pattern;
+            }
+        }
+        return null;
+    }
+
+    private boolean isUrlWithIdPattern(String requestedPath, String pattern) {
+        // Vérifier si requestedPath commence par pattern + / + quelque chose
+        if (requestedPath.startsWith(pattern + "/")) {
+            String remaining = requestedPath.substring(pattern.length() + 1);
+            // Vérifier qu'il n'y a pas d'autre slash (un seul niveau)
+            return !remaining.contains("/");
+        }
+        return false;
+    }
+
+    private String extractIdFromUrl(String requestedPath, String matchedUrl) {
+        if (requestedPath.startsWith(matchedUrl + "/")) {
+            return requestedPath.substring(matchedUrl.length() + 1);
+        }
+        return null;
+    }
+
+    private void handleControllerRequest(ControllerMatch match, HttpServletRequest request,
             HttpServletResponse response) throws ServletException, IOException {
-        System.out.println("Controleur trouve: " + url);
+        
+        System.out.println("Contrôleur trouvé: " + match.matchedUrl + 
+                          (match.extractedId != null ? " (ID: " + match.extractedId + ")" : ""));
 
         try {
-            Method method = getUrlMappings().get(url);
-            Object controllerInstance = getControllerInstances().get(url);
-            Object[] parameters = prepareMethodParameters(method, request);
+            Method method = getUrlMappings().get(match.matchedUrl);
+            Object controllerInstance = getControllerInstances().get(match.matchedUrl);
+            
+            Object[] parameters = prepareMethodParameters(method, request, match.extractedId);
             Object result = method.invoke(controllerInstance, parameters);
 
-            handleControllerResult(url, method, result, parameters, request, response);
+            handleControllerResult(match, method, result, parameters, request, response);
         } catch (Exception e) {
-            throw new ServletException("Erreur execution controleur", e);
+            throw new ServletException("Erreur exécution contrôleur", e);
         }
     }
 
-    private void handleControllerResult(String url, Method method, Object result,
+    private Object[] prepareMethodParameters(Method method, HttpServletRequest request, String extractedId) {
+        Class<?>[] paramTypes = method.getParameterTypes();
+        java.lang.reflect.Parameter[] params = method.getParameters();
+        Object[] arguments = new Object[paramTypes.length];
+
+        for (int i = 0; i < paramTypes.length; i++) {
+            arguments[i] = getParameterValue(params[i], paramTypes[i], request, extractedId, i);
+        }
+
+        return arguments;
+    }
+
+    private Object getParameterValue(java.lang.reflect.Parameter param, Class<?> paramType,
+            HttpServletRequest request, String extractedId, int paramIndex) {
+        
+        // 1. Vérifier annotation @Param (priorité haute)
+        if (param.isAnnotationPresent(com.myframework.annotation.Param.class)) {
+            String paramName = param.getAnnotation(com.myframework.annotation.Param.class).value();
+            String value = request.getParameter(paramName);
+            return convertParameter(value, paramType);
+        }
+        
+        // 2. Vérifier si c'est le premier paramètre et qu'on a un ID extrait
+        if (paramIndex == 0 && extractedId != null) {
+            System.out.println("ID injecté dans paramètre " + param.getName() + ": " + extractedId);
+            return convertParameter(extractedId, paramType);
+        }
+        
+        // 3. HttpServletRequest
+        if (paramType.equals(HttpServletRequest.class)) {
+            return request;
+        }
+        
+        // 4. Par défaut
+        return null;
+    }
+
+    private Object convertParameter(String value, Class<?> targetType) {
+        if (value == null) return null;
+
+        try {
+            if (targetType.equals(String.class)) return value;
+            if (targetType.equals(Integer.class) || targetType.equals(int.class)) return Integer.parseInt(value);
+            if (targetType.equals(Long.class) || targetType.equals(long.class)) return Long.parseLong(value);
+            if (targetType.equals(Double.class) || targetType.equals(double.class)) return Double.parseDouble(value);
+            if (targetType.equals(Boolean.class) || targetType.equals(boolean.class)) return Boolean.parseBoolean(value);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+
+        return value;
+    }
+
+    private void handleControllerResult(ControllerMatch match, Method method, Object result,
             Object[] parameters, HttpServletRequest request, HttpServletResponse response)
             throws IOException, ServletException {
+        
         if (result instanceof ModelView) {
-            forwardToView((ModelView) result, request, response);
+            handleModelViewResult((ModelView) result, match.extractedId, request, response);
         } else if (result instanceof String) {
-            displayResult(url, method, (String) result, parameters, request, response);
+            displayResult(match, method, (String) result, parameters, request, response);
         } else {
             displaySimpleResult(result, response);
         }
     }
 
-    private void forwardToView(ModelView modelView, HttpServletRequest request,
-            HttpServletResponse response) throws ServletException, IOException {
+    private void handleModelViewResult(ModelView modelView, String extractedId, 
+            HttpServletRequest request, HttpServletResponse response) 
+            throws ServletException, IOException {
+        
+        // Ajouter l'ID aux données ModelView si présent
+        if (extractedId != null) {
+            modelView.addObject("id", extractedId);
+        }
+
         String viewName = modelView.getView();
         if (!viewName.endsWith(".jsp")) {
             viewName += ".jsp";
         }
 
+        // Ajouter toutes les données comme attributs
         for (Map.Entry<String, Object> entry : modelView.getData().entrySet()) {
             request.setAttribute(entry.getKey(), entry.getValue());
         }
@@ -145,25 +254,40 @@ public class FrontServlet extends HttpServlet {
         request.getRequestDispatcher(viewPath).forward(request, response);
     }
 
-    private void displayResult(String url, Method method, String result,
-            Object[] parameters, HttpServletRequest request, HttpServletResponse response)
+    private void displayResult(ControllerMatch match, Method method, String result,
+            Object[] parameters, HttpServletRequest request, HttpServletResponse response) 
             throws IOException {
-        boolean hasParameters = hasParameters(method, request);
-
+        
+        boolean hasParameters = hasParameters(method, request) || match.extractedId != null;
         PrintWriter out = response.getWriter();
+
         out.println("<!DOCTYPE html>");
-        out.println("<html><head><meta charset=\"UTF-8\"><title>Resultat</title></head><body>");
+        out.println("<html><head><meta charset=\"UTF-8\"><title>Résultat</title></head><body>");
 
-        out.println("<h1>" + (hasParameters ? "Execution avec parametres" : "Mapping URL") + "</h1>");
-        out.println("<h2>URL: " + url + "</h2>");
+        // En-tête
+        out.println("<h1>" + (hasParameters ? "Exécution avec paramètres" : "Mapping URL") + "</h1>");
+        out.println("<h2>URL: " + match.matchedUrl + (match.extractedId != null ? "/" + match.extractedId : "") + "</h2>");
 
-        if (hasParameters) {
-            displayParametersSection(method, parameters, request, out);
+        // Afficher l'ID extrait s'il existe
+        if (match.extractedId != null) {
+            out.println("<h3>ID extrait de l'URL: " + match.extractedId + "</h3>");
         }
 
-        displayControllerInfo(method, out);
-        displayResultSection(result, out);
+        // Section paramètres
+        if (hasParameters) {
+            displayParametersSection(method, parameters, request, match.extractedId, out);
+        }
 
+        // Informations contrôleur
+        displayControllerInfo(method, out);
+
+        // Résultat
+        out.println("<h3>Résultat:</h3>");
+        out.println("<div style='border:1px solid #ccc; padding:10px; background:#f9f9f9;'>");
+        out.println("<p>" + result + "</p>");
+        out.println("</div>");
+
+        // URLs disponibles (seulement si pas de paramètres)
         if (!hasParameters) {
             displayAllMappedUrls(out);
         }
@@ -176,71 +300,87 @@ public class FrontServlet extends HttpServlet {
     }
 
     private void displayParametersSection(Method method, Object[] parameters,
-            HttpServletRequest request, PrintWriter out) {
-        out.println("<h3>Parametres:</h3>");
-        out.println("<table border='1'><tr><th>Nom</th><th>Valeur</th><th>Source</th></tr>");
+            HttpServletRequest request, String extractedId, PrintWriter out) {
+        
+        out.println("<h3>Paramètres:</h3>");
+        out.println("<table border='1' style='border-collapse: collapse;'>");
+        out.println("<tr><th style='padding: 8px;'>Nom</th><th style='padding: 8px;'>Valeur</th><th style='padding: 8px;'>Source</th></tr>");
 
         java.lang.reflect.Parameter[] methodParams = method.getParameters();
-        for (int i = 0; i < methodParams.length; i++) {
-            String paramValue = parameters[i] != null ? parameters[i].toString() : "null";
-            String source = "Direct";
-
-            if (methodParams[i].isAnnotationPresent(com.myframework.annotation.Param.class)) {
-                com.myframework.annotation.Param ann = methodParams[i]
-                        .getAnnotation(com.myframework.annotation.Param.class);
-                source = "Query: " + ann.value();
-            } else if (methodParams[i].getType().equals(HttpServletRequest.class)) {
-                source = "HttpServletRequest";
-            }
-
+        
+        // Afficher l'ID extrait s'il existe
+        if (extractedId != null && methodParams.length > 0) {
+            String paramName = methodParams[0].getName();
             out.println("<tr>");
-            out.println("<td>" + methodParams[i].getName() + "</td>");
-            out.println("<td>" + paramValue + "</td>");
-            out.println("<td>" + source + "</td>");
+            out.println("<td style='padding: 8px;'>" + paramName + "</td>");
+            out.println("<td style='padding: 8px;'><strong>" + extractedId + "</strong></td>");
+            out.println("<td style='padding: 8px;'>URL</td>");
             out.println("</tr>");
         }
 
+        // Afficher les autres paramètres
+        for (int i = 0; i < methodParams.length; i++) {
+            // Sauter le premier paramètre si c'est l'ID extrait
+            if (i == 0 && extractedId != null) continue;
+            
+            String paramValue = parameters[i] != null ? parameters[i].toString() : "null";
+            String source = getParameterSource(methodParams[i]);
+
+            out.println("<tr>");
+            out.println("<td style='padding: 8px;'>" + methodParams[i].getName() + "</td>");
+            out.println("<td style='padding: 8px;'>" + paramValue + "</td>");
+            out.println("<td style='padding: 8px;'>" + source + "</td>");
+            out.println("</tr>");
+        }
+
+        // Paramètres de requête HTTP
         Enumeration<String> reqParams = request.getParameterNames();
         while (reqParams.hasMoreElements()) {
             String paramName = reqParams.nextElement();
             String paramValue = request.getParameter(paramName);
-            out.println("<tr><td>" + paramName + "</td><td>" + paramValue + "</td><td>Requete HTTP</td></tr>");
+            out.println("<tr>");
+            out.println("<td style='padding: 8px;'>" + paramName + "</td>");
+            out.println("<td style='padding: 8px;'>" + paramValue + "</td>");
+            out.println("<td style='padding: 8px;'>Requête HTTP</td>");
+            out.println("</tr>");
         }
 
         out.println("</table>");
     }
 
+    private String getParameterSource(java.lang.reflect.Parameter param) {
+        if (param.isAnnotationPresent(com.myframework.annotation.Param.class)) {
+            return "Query: " + param.getAnnotation(com.myframework.annotation.Param.class).value();
+        }
+        if (param.getType().equals(HttpServletRequest.class)) {
+            return "HttpServletRequest";
+        }
+        return "Direct";
+    }
+
     private void displayControllerInfo(Method method, PrintWriter out) {
-        out.println("<h3>Informations controleur:</h3>");
+        out.println("<h3>Informations contrôleur:</h3>");
         out.println("<ul>");
         out.println("<li>Classe: " + method.getDeclaringClass().getSimpleName() + "</li>");
-        out.println("<li>Methode: " + method.getName() + "()</li>");
+        out.println("<li>Méthode: " + method.getName() + "()</li>");
         out.println("<li>Type retour: " + method.getReturnType().getSimpleName() + "</li>");
 
         Class<?>[] params = method.getParameterTypes();
         if (params.length > 0) {
-            out.print("<li>Parametres methode: ");
+            out.print("<li>Paramètres méthode: ");
             for (int i = 0; i < params.length; i++) {
                 out.print(params[i].getSimpleName());
-                if (i < params.length - 1)
-                    out.print(", ");
+                if (i < params.length - 1) out.print(", ");
             }
             out.println("</li>");
         }
         out.println("</ul>");
     }
 
-    private void displayResultSection(String result, PrintWriter out) {
-        out.println("<h3>Resultat:</h3>");
-        out.println("<div style='border:1px solid #ccc; padding:10px; background:#f9f9f9;'>");
-        out.println("<p>" + result + "</p>");
-        out.println("</div>");
-    }
-
     private void displayAllMappedUrls(PrintWriter out) {
         Map<String, Method> allMappings = getUrlMappings();
         if (allMappings != null && !allMappings.isEmpty()) {
-            out.println("<h3>Toutes les URLs mappees:</h3>");
+            out.println("<h3>Toutes les URLs mappées:</h3>");
             out.println("<ul>");
             for (String mappedUrl : allMappings.keySet()) {
                 out.println("<li><a href=\"" + mappedUrl + "\">" + mappedUrl + "</a></li>");
@@ -252,56 +392,35 @@ public class FrontServlet extends HttpServlet {
     private void displaySimpleResult(Object result, HttpServletResponse response) throws IOException {
         PrintWriter out = response.getWriter();
         out.println("<html><body>");
-        out.println("<h1>Resultat controleur</h1>");
+        out.println("<h1>Résultat contrôleur</h1>");
         out.println("<p>Type: " + result.getClass().getSimpleName() + "</p>");
         out.println("<p>Valeur: " + result + "</p>");
         out.println("</body></html>");
     }
 
-    private Object[] prepareMethodParameters(Method method, HttpServletRequest request) {
-        Class<?>[] paramTypes = method.getParameterTypes();
-        java.lang.reflect.Parameter[] params = method.getParameters();
-        Object[] arguments = new Object[paramTypes.length];
+    // ========== MÉTHODES UTILITAIRES ==========
 
-        for (int i = 0; i < paramTypes.length; i++) {
-            arguments[i] = getParameterValue(params[i], paramTypes[i], request);
+    private String extractRequestPath(HttpServletRequest request) {
+        String path = request.getPathInfo();
+        if (path == null) {
+            path = request.getServletPath();
         }
-
-        return arguments;
+        return (path == null || path.equals("/") || path.isEmpty()) ? "/index" : path;
     }
 
-    private Object getParameterValue(java.lang.reflect.Parameter param, Class<?> paramType,
-            HttpServletRequest request) {
-        if (param.isAnnotationPresent(com.myframework.annotation.Param.class)) {
-            String paramName = param.getAnnotation(com.myframework.annotation.Param.class).value();
-            String value = request.getParameter(paramName);
-            return convertParameter(value, paramType);
-        } else if (paramType.equals(HttpServletRequest.class)) {
-            return request;
-        }
-        return null;
-    }
-
-    private Object convertParameter(String value, Class<?> targetType) {
-        if (value == null)
-            return null;
-
-        try {
-            if (targetType.equals(String.class))
-                return value;
-            if (targetType.equals(Integer.class) || targetType.equals(int.class))
-                return Integer.parseInt(value);
-            if (targetType.equals(Long.class) || targetType.equals(long.class))
-                return Long.parseLong(value);
-            if (targetType.equals(Double.class) || targetType.equals(double.class))
-                return Double.parseDouble(value);
-            if (targetType.equals(Boolean.class) || targetType.equals(boolean.class))
-                return Boolean.parseBoolean(value);
-        } catch (NumberFormatException e) {
-            return null;
+    private String normalizePath(String path) {
+        if (path == null || path.isEmpty()) return "/";
+        
+        int queryIndex = path.indexOf('?');
+        if (queryIndex > -1) {
+            path = path.substring(0, queryIndex);
         }
 
-        return value;
+        String clean = path.startsWith("/") ? path : "/" + path;
+        if (clean.endsWith("/") && clean.length() > 1) {
+            clean = clean.substring(0, clean.length() - 1);
+        }
+        return clean;
     }
 
     @SuppressWarnings("unchecked")
@@ -314,21 +433,7 @@ public class FrontServlet extends HttpServlet {
         return (Map<String, Object>) getServletContext().getAttribute("controllerInstances");
     }
 
-    private String normalizePath(String path) {
-        if (path == null || path.isEmpty())
-            return "/";
-
-        int queryIndex = path.indexOf('?');
-        if (queryIndex > -1) {
-            path = path.substring(0, queryIndex);
-        }
-
-        String clean = path.startsWith("/") ? path : "/" + path;
-        if (clean.endsWith("/") && clean.length() > 1) {
-            clean = clean.substring(0, clean.length() - 1);
-        }
-        return clean;
-    }
+    // ========== GESTION FICHIERS STATIQUES ==========
 
     private void handleStaticFiles(String cleanPath, HttpServletRequest request,
             HttpServletResponse response) throws IOException, ServletException {
@@ -389,10 +494,10 @@ public class FrontServlet extends HttpServlet {
     private void serveDynamicContent(String cleanPath, HttpServletResponse response) throws IOException {
         PrintWriter out = response.getWriter();
         out.println("<!DOCTYPE html>");
-        out.println("<html><head><meta charset=\"UTF-8\"><title>Page non trouvee</title></head>");
+        out.println("<html><head><meta charset=\"UTF-8\"><title>Page non trouvée</title></head>");
         out.println("<body>");
         out.println("<h1>Page: " + cleanPath + "</h1>");
-        out.println("<p>Fichier " + cleanPath + ".html non trouve</p>");
+        out.println("<p>Fichier " + cleanPath + ".html non trouvé</p>");
         out.println("</body></html>");
     }
 }
