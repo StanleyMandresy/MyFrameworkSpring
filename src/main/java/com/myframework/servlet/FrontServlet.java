@@ -2,6 +2,7 @@ package com.myframework.servlet;
 
 import java.io.*;
 import java.lang.reflect.Method;
+import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -85,12 +86,9 @@ protected void service(HttpServletRequest request, HttpServletResponse response)
     boolean isUrlWithId = false;
     
     if (urlMappings != null) {
-        // 1. Chercher correspondance exacte
         if (urlMappings.containsKey(cleanPath)) {
             matchedUrl = cleanPath;
-        }
-        // 2. Vérifier si c'est une URL avec ID
-        else {
+        } else {
             matchedUrl = findUrlWithId(cleanPath, urlMappings.keySet());
             if (matchedUrl != null) {
                 extractedId = extractIdFromUrl(cleanPath, matchedUrl);
@@ -107,23 +105,25 @@ protected void service(HttpServletRequest request, HttpServletResponse response)
             Method method = urlMappings.get(matchedUrl);
             Object controllerInstance = controllerInstances.get(matchedUrl);
             
+            // SPRINT : Préparer les paramètres de la méthode
+            Object[] parameters = prepareMethodParameters(method, request, extractedId);
+            
             // SPRINT 6 : Si URL avec ID, forcer l'affichage des infos avec ID
             if (isUrlWithId) {
                 System.out.println("📌 Traitement spécial pour URL avec ID");
-                extractedId = extractIdFromUrl(cleanPath, matchedUrl);
                 request.setAttribute("id", extractedId);
                 
-                // Exécuter la méthode
-                Object result = method.invoke(controllerInstance);
+                // Exécuter la méthode avec paramètres
+                Object result = method.invoke(controllerInstance, parameters);
                 
-                // Afficher toujours les informations avec ID
+                // Afficher les informations avec ID
                 displayMappingInfoWithId(cleanPath, urlClasses.get(matchedUrl), 
-                                       method, extractedId, result, response);
+                                       method, extractedId, result, parameters, response);
                 return;
             }
             
-            // Sinon, traitement normal
-            Object result = method.invoke(controllerInstance);
+            // Sinon, traitement normal avec paramètres
+            Object result = method.invoke(controllerInstance, parameters);
             
             if (result instanceof ModelView) {
                 ModelView modelView = (ModelView) result;
@@ -144,12 +144,37 @@ protected void service(HttpServletRequest request, HttpServletResponse response)
                 RequestDispatcher dispatcher = request.getRequestDispatcher(viewPath);
                 dispatcher.forward(request, response);
                 return;
-            } 
-            else if (result instanceof String) {
-                displayMappingInfo(cleanPath, urlClasses.get(matchedUrl), method, response);
-                return;
-            } 
-            else {
+            } else if (result instanceof String) {
+    
+    // Vérifier s'il y a des paramètres
+    boolean hasUrlId = extractedId != null;  // ID dans l'URL (/salut/123)
+    boolean hasQueryParams = request.getParameterNames().hasMoreElements();  // ?id=7&name=hehe
+    boolean hasMethodParams = method.getParameterCount() > 0;  // Méthode a des paramètres
+    
+    System.out.println("📊 État paramètres - URL ID: " + hasUrlId + 
+                      ", Query: " + hasQueryParams + 
+                      ", Method params: " + hasMethodParams);
+    
+    if (hasUrlId || hasQueryParams || hasMethodParams) {
+        // Afficher avec paramètres
+        System.out.println("📋 Résultat String avec paramètres");
+        
+        if (hasUrlId) {
+            // URL avec ID (/salut/123)
+            displayMappingInfoWithId(matchedUrl, urlClasses.get(matchedUrl), method, 
+                                   extractedId, result, parameters, response);
+        } else {
+            // URL avec paramètres de requête (/salut?id=7&name=hehe)
+            displayResultWithParams(matchedUrl, urlClasses.get(matchedUrl), method, 
+                                  (String) result, parameters, request, response);
+        }
+    } else {
+        // Afficher Sprint 3 normal (sans paramètres)
+        System.out.println("📋 Résultat String sans paramètres");
+        displayMappingInfo(cleanPath, urlClasses.get(matchedUrl), method, response);
+    }
+    return;
+}else {
                 response.setContentType("text/html");
                 PrintWriter out = response.getWriter();
                 out.println("<html><body>");
@@ -168,6 +193,7 @@ protected void service(HttpServletRequest request, HttpServletResponse response)
     System.out.println("➡️ Aucun contrôleur, recherche de fichiers...");
     handleStaticFiles(cleanPath, request, response);
 }
+
 
     // NOUVELLE MÉTHODE POUR AFFICHER LES INFORMATIONS
     private void displayMappingInfo(String url, Class<?> clazz, Method method, HttpServletResponse response) 
@@ -253,6 +279,11 @@ protected void service(HttpServletRequest request, HttpServletResponse response)
         if (path == null || path.isEmpty()) {
             return "/";
         }
+         int queryIndex = path.indexOf('?');
+    if (queryIndex > -1) {
+        path = path.substring(0, queryIndex);
+        System.out.println("🔧 Chemin après retrait paramètres: " + path);
+    }
         String clean = path.startsWith("/") ? path : "/" + path;
         if (clean.endsWith("/") && clean.length() > 1) {
             clean = clean.substring(0, clean.length() - 1);
@@ -408,9 +439,9 @@ private String extractIdFromUrl(String requestedPath, String matchedUrl) {
     return null;
 }
 
-// SPRINT 6 : Afficher les informations avec ID (pour tout type de retour)
 private void displayMappingInfoWithId(String url, Class<?> clazz, Method method, 
-                                     String id, Object methodResult, HttpServletResponse response) 
+                                     String id, Object methodResult, 
+                                     Object[] parameters, HttpServletResponse response) 
         throws IOException {
     
     response.setContentType("text/html;charset=UTF-8");
@@ -420,12 +451,13 @@ private void displayMappingInfoWithId(String url, Class<?> clazz, Method method,
     out.println("<html>");
     out.println("<head>");
     out.println("    <meta charset=\"UTF-8\">");
-    out.println("    <title>URL avec ID - " + id + "</title>");
+    out.println("    <title>URL avec paramètres - " + id + "</title>");
     out.println("    <style>");
     out.println("        body { font-family: Arial, sans-serif; margin: 40px; }");
     out.println("        .container { max-width: 800px; margin: 0 auto; }");
     out.println("        .id-box { color: #d63384; padding: 15px; background: #fff0f5; border: 1px solid #ffd0e0; }");
     out.println("        .info { padding: 15px; background: #f0f8ff; border: 1px solid #d0e0ff; margin-top: 20px; }");
+    out.println("        .params { padding: 15px; background: #fff8e1; border: 1px solid #ffecb3; }");
     out.println("        table { width: 100%; border-collapse: collapse; margin: 10px 0; }");
     out.println("        th, td { padding: 10px; border: 1px solid #ddd; text-align: left; }");
     out.println("        th { background: #f5f5f5; }");
@@ -433,23 +465,210 @@ private void displayMappingInfoWithId(String url, Class<?> clazz, Method method,
     out.println("</head>");
     out.println("<body>");
     out.println("    <div class=\"container\">");
-    out.println("    <h1>URL avec ID détectée</h1>");
+    out.println("    <h1>URL avec paramètres</h1>");
     
     out.println("    <div class=\"id-box\">");
     out.println("        <h2>ID extrait : " + id + "</h2>");
     out.println("        <p>URL : " + url + "</p>");
     out.println("    </div>");
     
+    // Afficher les paramètres de la méthode
+    out.println("    <div class=\"params\">");
+    out.println("        <h3>Paramètres de la méthode :</h3>");
+    out.println("        <table>");
+    out.println("        <tr><th>Paramètre</th><th>Type</th><th>Valeur</th><th>Source</th></tr>");
+    
+    java.lang.reflect.Parameter[] methodParams = method.getParameters();
+    for (int i = 0; i < methodParams.length; i++) {
+        String paramName = methodParams[i].getName();
+        String paramType = methodParams[i].getType().getSimpleName();
+        String paramValue = parameters[i] != null ? parameters[i].toString() : "null";
+        String source = "Injection";
+        
+        // Déterminer la source
+        if (methodParams[i].isAnnotationPresent(com.myframework.annotation.Param.class)) {
+            com.myframework.annotation.Param ann = methodParams[i].getAnnotation(com.myframework.annotation.Param.class);
+            source = "Query @" + ann.value();
+        } else if (methodParams[i].getType().equals(HttpServletRequest.class)) {
+            source = "HttpServletRequest";
+        } else if (id != null && methodParams[i].getType().equals(String.class)) {
+            source = "URL ID";
+        }
+        
+        out.println("        <tr>");
+        out.println("            <td>" + paramName + "</td>");
+        out.println("            <td>" + paramType + "</td>");
+        out.println("            <td>" + paramValue + "</td>");
+        out.println("            <td>" + source + "</td>");
+        out.println("        </tr>");
+    }
+    
+    out.println("        </table>");
+    out.println("    </div>");
+    
     out.println("    <div class=\"info\">");
-    out.println("        <h3>Informations :</h3>");
+    out.println("        <h3>Informations du contrôleur :</h3>");
     out.println("        <table>");
     out.println("        <tr><th>Élément</th><th>Valeur</th></tr>");
-    out.println("        <tr><td>ID</td><td>" + id + "</td></tr>");
-    out.println("        <tr><td>Type ID</td><td>" + (id.matches("\\d+") ? "Nombre" : "Texte") + "</td></tr>");
     out.println("        <tr><td>Controller</td><td>" + clazz.getSimpleName() + "</td></tr>");
     out.println("        <tr><td>Méthode</td><td>" + method.getName() + "()</td></tr>");
     out.println("        <tr><td>Type retour</td><td>" + method.getReturnType().getSimpleName() + "</td></tr>");
     out.println("        </table>");
+    out.println("    </div>");
+    
+    out.println("    </div>");
+    out.println("</body>");
+    out.println("</html>");
+}
+private Object[] prepareMethodParameters(Method method, HttpServletRequest request, String extractedId) {
+    Class<?>[] paramTypes = method.getParameterTypes();
+    java.lang.reflect.Parameter[] params = method.getParameters();
+    Object[] arguments = new Object[paramTypes.length];
+    
+    System.out.println("🔧 Préparation des paramètres pour " + method.getName());
+    
+    for (int i = 0; i < paramTypes.length; i++) {
+        Class<?> paramType = paramTypes[i];
+        java.lang.reflect.Parameter param = params[i];
+        
+        // Vérifier si le paramètre a l'annotation @Param
+        if (param.isAnnotationPresent(com.myframework.annotation.Param.class)) {
+            com.myframework.annotation.Param paramAnnotation = 
+                param.getAnnotation(com.myframework.annotation.Param.class);
+            String paramName = paramAnnotation.value();
+            
+            // Récupérer la valeur du paramètre
+            String paramValue = request.getParameter(paramName);
+            
+            System.out.println("   - Paramètre @" + paramName + " (" + paramType.getSimpleName() + ") = " + paramValue);
+            
+            // Convertir selon le type
+            arguments[i] = convertParameter(paramValue, paramType);
+        }
+        // Vérifier si c'est HttpServletRequest
+        else if (paramType.equals(HttpServletRequest.class)) {
+            arguments[i] = request;
+            System.out.println("   - HttpServletRequest injecté");
+        }
+        // Vérifier si c'est HttpServletResponse
+        else if (paramType.equals(HttpServletResponse.class)) {
+            // Note: On ne peut pas injecter response ici car besoin de la passer plus tard
+            arguments[i] = null;
+            System.out.println("   - HttpServletResponse (non injectable directement)");
+        }
+        // Si c'est l'ID extrait de l'URL
+        else if (extractedId != null && paramType.equals(String.class)) {
+            arguments[i] = extractedId;
+            System.out.println("   - ID de l'URL injecté: " + extractedId);
+        }
+        // Autres cas
+        else {
+            arguments[i] = null;
+            System.out.println("   - Paramètre non injecté: " + paramType.getSimpleName());
+        }
+    }
+    
+    return arguments;
+}
+
+// Méthode utilitaire pour convertir les paramètres
+private Object convertParameter(String value, Class<?> targetType) {
+    if (value == null) return null;
+    
+    try {
+        if (targetType.equals(String.class)) {
+            return value;
+        } else if (targetType.equals(Integer.class) || targetType.equals(int.class)) {
+            return Integer.parseInt(value);
+        } else if (targetType.equals(Long.class) || targetType.equals(long.class)) {
+            return Long.parseLong(value);
+        } else if (targetType.equals(Double.class) || targetType.equals(double.class)) {
+            return Double.parseDouble(value);
+        } else if (targetType.equals(Boolean.class) || targetType.equals(boolean.class)) {
+            return Boolean.parseBoolean(value);
+        }
+    } catch (NumberFormatException e) {
+        return null;
+    }
+    
+    return value;
+}
+private void displayResultWithParams(String url, Class<?> clazz, Method method, 
+                                    String result, Object[] parameters,
+                                    HttpServletRequest request, HttpServletResponse response) 
+        throws IOException {
+    
+    response.setContentType("text/html;charset=UTF-8");
+    PrintWriter out = response.getWriter();
+    
+    out.println("<!DOCTYPE html>");
+    out.println("<html>");
+    out.println("<head>");
+    out.println("    <meta charset=\"UTF-8\">");
+    out.println("    <title>Avec paramètres</title>");
+    out.println("    <style>");
+    out.println("        body { font-family: Arial, sans-serif; margin: 40px; }");
+    out.println("        .container { max-width: 800px; margin: 0 auto; }");
+    out.println("        .param-box { padding: 15px; background: #f0f8ff; border: 1px solid #d0e0ff; }");
+    out.println("        .result-box { padding: 15px; background: #f0fff0; border: 1px solid #d0ffd0; margin-top: 20px; }");
+    out.println("        table { width: 100%; border-collapse: collapse; margin: 10px 0; }");
+    out.println("        th, td { padding: 10px; border: 1px solid #ddd; }");
+    out.println("    </style>");
+    out.println("</head>");
+    out.println("<body>");
+    out.println("    <div class=\"container\">");
+    out.println("    <h1>✅ Exécution avec paramètres</h1>");
+    
+    // Paramètres
+    out.println("    <div class=\"param-box\">");
+    out.println("        <h3>📋 Paramètres :</h3>");
+    out.println("        <table>");
+    out.println("        <tr><th>Nom</th><th>Valeur</th><th>Source</th></tr>");
+    
+    java.lang.reflect.Parameter[] methodParams = method.getParameters();
+    for (int i = 0; i < methodParams.length; i++) {
+        String paramValue = parameters[i] != null ? parameters[i].toString() : "null";
+        String source = "Direct";
+        
+        if (methodParams[i].isAnnotationPresent(com.myframework.annotation.Param.class)) {
+            com.myframework.annotation.Param ann = methodParams[i].getAnnotation(com.myframework.annotation.Param.class);
+            source = "Query: " + ann.value();
+        }
+        
+        out.println("        <tr>");
+        out.println("            <td>" + methodParams[i].getName() + "</td>");
+        out.println("            <td>" + paramValue + "</td>");
+        out.println("            <td>" + source + "</td>");
+        out.println("        </tr>");
+    }
+    
+    // Afficher aussi les paramètres bruts de la requête
+    Enumeration<String> reqParams = request.getParameterNames();
+    while (reqParams.hasMoreElements()) {
+        String paramName = reqParams.nextElement();
+        String paramValue = request.getParameter(paramName);
+        out.println("        <tr>");
+        out.println("            <td>" + paramName + "</td>");
+        out.println("            <td>" + paramValue + "</td>");
+        out.println("            <td>Requête HTTP</td>");
+        out.println("        </tr>");
+    }
+    
+    out.println("        </table>");
+    out.println("    </div>");
+    
+    // Résultat
+    out.println("    <div class=\"result-box\">");
+    out.println("        <h3>📝 Résultat :</h3>");
+    out.println("        <p style='font-size: 18px;'>" + result + "</p>");
+    out.println("    </div>");
+    
+    // Informations contrôleur
+    out.println("    <div class=\"param-box\">");
+    out.println("        <h3>ℹ️ Informations :</h3>");
+    out.println("        <p>URL : " + url + "</p>");
+    out.println("        <p>Contrôleur : " + clazz.getSimpleName() + "</p>");
+    out.println("        <p>Méthode : " + method.getName() + "()</p>");
     out.println("    </div>");
     
     out.println("    </div>");
