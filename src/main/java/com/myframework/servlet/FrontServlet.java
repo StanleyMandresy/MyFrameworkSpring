@@ -152,8 +152,55 @@ public class FrontServlet extends HttpServlet {
                           (match.extractedId != null ? " (ID: " + match.extractedId + ")" : ""));
 
         try {
-            Method method = getUrlMappings().get(match.matchedUrl);
-            Object controllerInstance = getControllerInstances().get(match.matchedUrl);
+            // Récupérer les éléments nécessaires
+            Method method = urlMappings.get(cleanPath);
+            Object controllerInstance = controllerInstances.get(cleanPath);
+            
+            // Exécuter la méthode du contrôleur
+            Object result = method.invoke(controllerInstance);
+           if (result instanceof ModelView) {
+    ModelView modelView = (ModelView) result;
+
+    String viewName = modelView.getView();
+     Map<String, Object> data = modelView.getData();
+
+     for (Map.Entry<String, Object> entry : data.entrySet()) {
+                    request.setAttribute(entry.getKey(), entry.getValue());
+                    System.out.println("   - " + entry.getKey() + " = " + entry.getValue());
+    }
+
+    // Ajouter automatiquement .jsp si absent
+    if (!viewName.endsWith(".jsp")) {
+        viewName += ".jsp";
+    }
+
+    // Construire le chemin complet vers WEB-INF/view/
+    String viewPath = "/WEB-INF/views/" + viewName;
+
+    System.out.println("🔄 Forward vers : " + viewPath);
+
+    RequestDispatcher dispatcher = request.getRequestDispatcher(viewPath);
+    dispatcher.forward(request, response);
+    return;
+} 
+            // SPRINT 4 : Gérer le retour ModelView
+           else if (result instanceof String) {
+                // SPRINT 3 : Afficher le mapping (comportement précédent)
+                System.out.println("📋 Sprint 3 - String retourné, affichage mapping");
+                displayMappingInfo(cleanPath, urlClasses.get(cleanPath), method, response);
+                return;
+                
+            } else {
+                // Autre type de retour
+                response.setContentType("text/html");
+                PrintWriter out = response.getWriter();
+                out.println("<html><body>");
+                out.println("<h1>Résultat du contrôleur</h1>");
+                out.println("<p>Type retour: " + result.getClass().getSimpleName() + "</p>");
+                out.println("<p>Valeur: " + result + "</p>");
+                out.println("</body></html>");
+                return;
+            }
             
             Object[] parameters = prepareMethodParameters(method, request, match.extractedId);
             Object result = method.invoke(controllerInstance, parameters);
