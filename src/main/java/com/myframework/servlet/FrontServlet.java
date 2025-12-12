@@ -94,6 +94,12 @@ protected void service(HttpServletRequest request, HttpServletResponse response)
     ModelView modelView = (ModelView) result;
 
     String viewName = modelView.getView();
+     Map<String, Object> data = modelView.getData();
+
+     for (Map.Entry<String, Object> entry : data.entrySet()) {
+                    request.setAttribute(entry.getKey(), entry.getValue());
+                    System.out.println("   - " + entry.getKey() + " = " + entry.getValue());
+    }
 
     // Ajouter automatiquement .jsp si absent
     if (!viewName.endsWith(".jsp")) {
