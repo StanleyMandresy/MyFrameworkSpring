@@ -2,7 +2,7 @@ package com.myframework.servlet;
 
 import java.io.*;
 import java.lang.reflect.Method;
-
+import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
@@ -87,35 +87,45 @@ public class FrontServlet extends HttpServlet {
     }
 
     // Classe interne pour stocker le résultat de la recherche
-    private static class ControllerMatch {
-        String matchedUrl;
-        String extractedId;
-        
-        ControllerMatch(String matchedUrl, String extractedId) {
-            this.matchedUrl = matchedUrl;
-            this.extractedId = extractedId;
-        }
+  private static class ControllerMatch {
+    String matchedUrl;
+    String extractedId;
+    Map<String, String> urlParams;  // Pour les paramètres {nom}
+    
+    ControllerMatch(String matchedUrl, String extractedId, Map<String, String> urlParams) {
+        this.matchedUrl = matchedUrl;
+        this.extractedId = extractedId;
+        this.urlParams = urlParams != null ? urlParams : new HashMap<>();
     }
+}
 
     private ControllerMatch findControllerMatch(String requestedPath) {
         Map<String, Method> urlMappings = getUrlMappings();
         if (urlMappings == null) {
-            return new ControllerMatch(null, null);
+            return new ControllerMatch(null, null, null);
         }
 
         // 1. Chercher correspondance exacte
         if (urlMappings.containsKey(requestedPath)) {
-            return new ControllerMatch(requestedPath, null);
+            return new ControllerMatch(requestedPath, null, null);
         }
+
+       Map<String, String> urlParams = new HashMap<>();
+         String matchedUrl = findUrlWithBraces(requestedPath, urlMappings.keySet(), urlParams);
+            if (matchedUrl != null) {
+                return new ControllerMatch(matchedUrl, null, urlParams);
+            }
 
         // 2. Chercher pattern avec ID (format: /motif/id)
-        String matchedUrl = findUrlWithId(requestedPath, urlMappings.keySet());
+        matchedUrl = findUrlWithId(requestedPath, urlMappings.keySet());
         if (matchedUrl != null) {
             String extractedId = extractIdFromUrl(requestedPath, matchedUrl);
-            return new ControllerMatch(matchedUrl, extractedId);
+            return new ControllerMatch(matchedUrl, extractedId,null);
         }
 
-        return new ControllerMatch(null, null);
+           
+
+        return new ControllerMatch(null, null,null);
     }
 
     private String findUrlWithId(String requestedPath, Set<String> availableUrls) {
@@ -145,11 +155,16 @@ public class FrontServlet extends HttpServlet {
         return null;
     }
 
-      private void handleControllerRequest(ControllerMatch match, HttpServletRequest request,
-            HttpServletResponse response) throws ServletException, IOException {
-        
-        System.out.println("Contrôleur trouvé: " + match.matchedUrl + 
-                          (match.extractedId != null ? " (ID: " + match.extractedId + ")" : ""));
+    private void handleControllerRequest(ControllerMatch match, HttpServletRequest request,
+        HttpServletResponse response) throws ServletException, IOException {
+    
+    System.out.println("Contrôleur trouvé: " + match.matchedUrl);
+    if (match.extractedId != null) {
+        System.out.println("  ID simple: " + match.extractedId);
+    }
+    if (!match.urlParams.isEmpty()) {
+        System.out.println("  Paramètres {}: " + match.urlParams);
+    }
 
         try {
             Method method = getUrlMappings().get(match.matchedUrl);
@@ -158,34 +173,57 @@ public class FrontServlet extends HttpServlet {
             Object[] parameters = prepareMethodParameters(method, request, match.extractedId);
             Object result = method.invoke(controllerInstance, parameters);
 
-            handleControllerResult(match, method, result, parameters, request, response);
-        } catch (Exception e) {
-            throw new ServletException("Erreur exécution contrôleur", e);
-        }
+        handleControllerResult(match, method, result, parameters, request, response);
+    } catch (Exception e) {
+        throw new ServletException("Erreur exécution contrôleur", e);
     }
-    
-    private Object[] prepareMethodParameters(Method method, HttpServletRequest request, String extractedId) {
+}
+
+    private Object[] prepareMethodParameters(Method method, HttpServletRequest request, String extractedId,
+            Map<String, String> urlParams) {
         Class<?>[] paramTypes = method.getParameterTypes();
         java.lang.reflect.Parameter[] params = method.getParameters();
         Object[] arguments = new Object[paramTypes.length];
 
         for (int i = 0; i < paramTypes.length; i++) {
-            arguments[i] = getParameterValue(params[i], paramTypes[i], request, extractedId, i);
+            arguments[i] = getParameterValue(params[i], paramTypes[i], request, extractedId, i, urlParams);
         }
 
         return arguments;
     }
 
     private Object getParameterValue(java.lang.reflect.Parameter param, Class<?> paramType,
-            HttpServletRequest request, String extractedId, int paramIndex) {
+            HttpServletRequest request, String extractedId, int paramIndex,Map<String, String> urlParams) {
         
+
+            System.out.println("=== DEBUG getParameterValue ===");
+    System.out.println("  Paramètre: " + param.getName() + " (" + paramType.getSimpleName() + ")");
+    System.out.println("  extractedId: " + extractedId);
+    System.out.println("  urlParams: " + urlParams);
+    System.out.println("  paramIndex: " + paramIndex); 
+    
+           if (urlParams != null && !urlParams.isEmpty()) {
+        // Convertir les valeurs en liste pour accéder par position
+        List<String> paramValues = new ArrayList<>(urlParams.values());
+        
+        // Vérifier si on a assez de paramètres pour cette position
+        if (paramIndex < paramValues.size()) {
+            String value = paramValues.get(paramIndex);
+            System.out.println("  Injection par position " + paramIndex + ": " + value);
+            Object converted = convertParameter(value, paramType);
+            System.out.println("  Converti en: " + converted + " (" + 
+                             (converted != null ? converted.getClass().getSimpleName() : "null") + ")");
+            return converted;
+        }
+    }      
         // 1. Vérifier annotation @Param (priorité haute)
         if (param.isAnnotationPresent(com.myframework.annotation.Param.class)) {
             String paramName = param.getAnnotation(com.myframework.annotation.Param.class).value();
             String value = request.getParameter(paramName);
             return convertParameter(value, paramType);
         }
-        
+
+     
         // 2. Vérifier si c'est le premier paramètre et qu'on a un ID extrait
         if (paramIndex == 0 && extractedId != null) {
             System.out.println("ID injecté dans paramètre " + param.getName() + ": " + extractedId);
@@ -422,6 +460,7 @@ public class FrontServlet extends HttpServlet {
         }
         return clean;
     }
+    
 
     @SuppressWarnings("unchecked")
     private Map<String, Method> getUrlMappings() {
@@ -500,4 +539,71 @@ public class FrontServlet extends HttpServlet {
         out.println("<p>Fichier " + cleanPath + ".html non trouvé</p>");
         out.println("</body></html>");
     }
+
+    private String findUrlWithBraces(String requestedPath, Set<String> availableUrls, 
+                                Map<String, String> urlParams) {
+    for (String pattern : availableUrls) {
+        if (pattern.contains("{") && pattern.contains("}")) {
+            if (matchBracesPattern(requestedPath, pattern, urlParams)) {
+                System.out.println("Pattern avec {} trouvé: " + pattern);
+                return pattern;
+            }
+        }
+    }
+    return null;
+}
+
+private boolean matchBracesPattern(String requestedPath, String pattern, 
+                                  Map<String, String> params) {
+   
+
+    if (requestedPath.contains("{") || requestedPath.contains("}")) {
+        return false;
+    }
+
+    
+    String regex = pattern;
+    
+ 
+    regex = regex.replace(".", "\\.");
+    
+    // 2. Remplacer les {param} par des groupes de capture
+    regex = regex.replaceAll("\\{[^}]+\\}", "([^/]+)");
+    
+    // 3. Ajouter les ancres
+    regex = "^" + regex + "$";
+    
+    // Tester la correspondance
+    java.util.regex.Pattern p = java.util.regex.Pattern.compile(regex);
+    java.util.regex.Matcher m = p.matcher(requestedPath);
+    
+    if (m.matches()) {
+        // Extraire les noms des paramètres
+        List<String> paramNames = extractParamNamesFromPattern(pattern);
+        
+        // Extraire les valeurs
+        for (int i = 0; i < paramNames.size(); i++) {
+            String paramName = paramNames.get(i);
+            String paramValue = m.group(i + 1);
+            params.put(paramName, paramValue);
+            System.out.println("   - " + paramName + " = " + paramValue);
+        }
+        
+        return true;
+    }
+    
+    return false;
+}
+
+private List<String> extractParamNamesFromPattern(String pattern) {
+    List<String> paramNames = new ArrayList<>();
+    java.util.regex.Pattern p = java.util.regex.Pattern.compile("\\{([^}]+)\\}");
+    java.util.regex.Matcher m = p.matcher(pattern);
+    
+    while (m.find()) {
+        paramNames.add(m.group(1));
+    }
+    
+    return paramNames;
+}
 }
