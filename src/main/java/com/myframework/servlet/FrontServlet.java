@@ -170,7 +170,7 @@ public class FrontServlet extends HttpServlet {
             Method method = getUrlMappings().get(match.matchedUrl);
             Object controllerInstance = getControllerInstances().get(match.matchedUrl);
             
-            Object[] parameters = prepareMethodParameters(method, request, match.extractedId);
+            Object[] parameters = prepareMethodParameters(method, request, match.extractedId,match.urlParams);
             Object result = method.invoke(controllerInstance, parameters);
 
         handleControllerResult(match, method, result, parameters, request, response);
