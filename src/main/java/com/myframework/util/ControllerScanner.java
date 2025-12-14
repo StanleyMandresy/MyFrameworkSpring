@@ -1,6 +1,8 @@
 package com.myframework.util;
 
 import com.myframework.annotation.Controller;
+import com.myframework.annotation.Get;
+import com.myframework.annotation.Post;
 import com.myframework.annotation.Url;
 
 import java.io.File;
@@ -65,16 +67,40 @@ public class ControllerScanner {
                         controllerInstances.put(clazz, controllerInstance);
 
                 // Lire les méthodes @Url
-                for (Method m : clazz.getDeclaredMethods()) {
-                    if (m.isAnnotationPresent(Url.class)) {
-                        Url annotation = m.getAnnotation(Url.class);
-                        String url = annotation.value();
-
-                        System.out.println(" → URL détectée : " + url + " → Méthode : " + m.getName());
-
-                        urlMethodMap.put(url, m);
-                    }
-                 }
+               for (Method method : clazz.getDeclaredMethods()) {
+                            String url = "";
+                            
+                            // Vérifier @Get
+                            if (method.isAnnotationPresent(Get.class)) {
+                                Get getAnnotation = method.getAnnotation(Get.class);
+                                url = normalizePath(getAnnotation.value());
+                                System.out.println("GET détecté: " + url + " → " + method.getName());
+                            }
+                            // Vérifier @Post  
+                            else if (method.isAnnotationPresent(Post.class)) {
+                                Post postAnnotation = method.getAnnotation(Post.class);
+                                url = normalizePath(postAnnotation.value());
+                                System.out.println("POST détecté: " + url + " → " + method.getName());
+                            }
+                            // Vérifier @Url (pour compatibilité)
+                            else if (method.isAnnotationPresent(Url.class)) {
+                                Url urlAnnotation = method.getAnnotation(Url.class);
+                                url = normalizePath(urlAnnotation.value());
+                                System.out.println("URL détecté: " + url + " → " + method.getName());
+                            }
+                            
+                            if (!url.isEmpty()) {
+                                // Combiner avec l'URL de la classe si présente
+                                if (clazz.isAnnotationPresent(Url.class)) {
+                                    Url classUrl = clazz.getAnnotation(Url.class);
+                                    String classPath = normalizePath(classUrl.value());
+                                    url = combineUrls(classPath, url);
+                                }
+                                
+                                urlMethodMap.put(url, method);
+                                System.out.println("Mapping: " + url + " → " + clazz.getSimpleName() + "." + method.getName());
+                            }
+                        }
                     }
 
                 } catch (Exception ignored) {
@@ -82,4 +108,55 @@ public class ControllerScanner {
             }
         }
     }
+
+    // Dans ControllerScanner.java
+private String normalizePath(String path) {
+    if (path == null || path.isEmpty()) {
+        return "/";
+    }
+    
+    // Ajouter un slash au début si absent
+    if (!path.startsWith("/")) {
+        path = "/" + path;
+    }
+    
+    // Retirer le slash de fin si présent (sauf pour la racine)
+    if (path.length() > 1 && path.endsWith("/")) {
+        path = path.substring(0, path.length() - 1);
+    }
+    
+    return path;
+}
+
+// Dans ControllerScanner.java
+private String combineUrls(String classPath, String methodPath) {
+    // Si pas d'URL de classe, retourner l'URL de méthode
+    if (classPath == null || classPath.isEmpty() || classPath.equals("/")) {
+        return methodPath;
+    }
+    
+    // Si pas d'URL de méthode, retourner l'URL de classe
+    if (methodPath == null || methodPath.isEmpty() || methodPath.equals("/")) {
+        return classPath;
+    }
+    
+    // Normaliser les URLs
+    classPath = normalizePath(classPath);
+    methodPath = normalizePath(methodPath);
+    
+    // Cas 1: URL de classe se termine par / et méthode commence par /
+    // Ex: /users/ + /create → /users/create
+    if (classPath.endsWith("/") && methodPath.startsWith("/")) {
+        return classPath + methodPath.substring(1);
+    }
+    
+    // Cas 2: Ni l'un ni l'autre n'a de slash entre les deux
+    // Ex: /users + create → /users/create
+    if (!classPath.endsWith("/") && !methodPath.startsWith("/")) {
+        return classPath + "/" + methodPath;
+    }
+    
+    
+    return classPath + methodPath;
+}
 }
