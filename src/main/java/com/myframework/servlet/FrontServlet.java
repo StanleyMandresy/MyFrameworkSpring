@@ -25,122 +25,156 @@ public class FrontServlet extends HttpServlet {
     }
 
     private void initializeControllers() {
-    ControllerScanner scanner = new ControllerScanner();
-    List<Class<?>> controllers = scanner.scan();
+        ControllerScanner scanner = new ControllerScanner();
+        List<Class<?>> controllers = scanner.scan();
 
-    Map<String, HttpMethodMapping> urlMappings = new HashMap<>();
-    Map<String, Class<?>> urlClasses = new HashMap<>();
-    Map<String, Object> controllerInstances = new HashMap<>();
+        // Changement: Map avec List pour supporter plusieurs méthodes par URL
+        Map<String, List<HttpMethodMapping>> urlMappings = new HashMap<>();
+        Map<String, Class<?>> urlClasses = new HashMap<>();
+        Map<String, Object> controllerInstances = new HashMap<>();
 
-    for (Class<?> clazz : controllers) {
-        try {
-            Object instance = clazz.getDeclaredConstructor().newInstance();
-            registerControllerMethods(clazz, instance, urlMappings, urlClasses, controllerInstances);
-        } catch (Exception e) {
-            System.err.println("Erreur création instance: " + clazz.getName());
+        for (Class<?> clazz : controllers) {
+            try {
+                Object instance = clazz.getDeclaredConstructor().newInstance();
+                registerControllerMethods(clazz, instance, urlMappings, urlClasses, controllerInstances);
+            } catch (Exception e) {
+                System.err.println("Erreur création instance: " + clazz.getName());
+            }
         }
-    }
 
-    storeInContext(urlMappings, urlClasses, controllerInstances);
-    System.out.println("Initialisation terminée: " + urlMappings.size() + " URLs");
-}
+        storeInContext(urlMappings, urlClasses, controllerInstances);
+        System.out.println("Initialisation terminée: " + urlMappings.size() + " URLs");
+    }
 
     private void registerControllerMethods(Class<?> clazz, Object instance,
-        Map<String, HttpMethodMapping> urlMappings, Map<String, Class<?>> urlClasses,
-        Map<String, Object> controllerInstances) {
-    
-    for (Method method : clazz.getDeclaredMethods()) {
-        String url = "";
-        String httpMethod = "ANY"; // Par défaut pour @Url
+            Map<String, List<HttpMethodMapping>> urlMappings, Map<String, Class<?>> urlClasses,
+            Map<String, Object> controllerInstances) {
         
-        // Détecter le type HTTP
-        if (method.isAnnotationPresent(com.myframework.annotation.Get.class)) {
-            com.myframework.annotation.Get annotation = method.getAnnotation(com.myframework.annotation.Get.class);
-            url = normalizePath(annotation.value());
-            httpMethod = "GET";
-            System.out.println("GET détecté: " + url + " -> " + method.getName());
-        } 
-        else if (method.isAnnotationPresent(com.myframework.annotation.Post.class)) {
-            com.myframework.annotation.Post annotation = method.getAnnotation(com.myframework.annotation.Post.class);
-            url = normalizePath(annotation.value());
-            httpMethod = "POST";
-            System.out.println("POST détecté: " + url + " -> " + method.getName());
-        }
-        else if (method.isAnnotationPresent(com.myframework.annotation.Url.class)) {
-            com.myframework.annotation.Url annotation = method.getAnnotation(com.myframework.annotation.Url.class);
-            url = normalizePath(annotation.value());
-            httpMethod = "ANY"; // Compatibilité
-            System.out.println("URL détecté: " + url + " -> " + method.getName());
-        }
-        
-        if (!url.isEmpty()) {
-            url = url.toLowerCase();
-            urlMappings.put(url, new HttpMethodMapping(method, httpMethod));
-            urlClasses.put(url, clazz);
-            controllerInstances.put(url, instance);
+        for (Method method : clazz.getDeclaredMethods()) {
+            String url = "";
+            String httpMethod = "ANY";
             
-            System.out.println("Mapping " + httpMethod + ": " + url + " -> " + 
-                             clazz.getSimpleName() + "." + method.getName());
+            // Détecter le type HTTP
+            if (method.isAnnotationPresent(com.myframework.annotation.Get.class)) {
+                com.myframework.annotation.Get annotation = method.getAnnotation(com.myframework.annotation.Get.class);
+                url = normalizePath(annotation.value());
+                httpMethod = "GET";
+                System.out.println("GET détecté: " + url + " -> " + method.getName());
+            } 
+            else if (method.isAnnotationPresent(com.myframework.annotation.Post.class)) {
+                com.myframework.annotation.Post annotation = method.getAnnotation(com.myframework.annotation.Post.class);
+                url = normalizePath(annotation.value());
+                httpMethod = "POST";
+                System.out.println("POST détecté: " + url + " -> " + method.getName());
+            }
+            else if (method.isAnnotationPresent(com.myframework.annotation.Url.class)) {
+                com.myframework.annotation.Url annotation = method.getAnnotation(com.myframework.annotation.Url.class);
+                url = normalizePath(annotation.value());
+                httpMethod = "ANY";
+                System.out.println("URL détecté: " + url + " -> " + method.getName());
+            }
+            
+            if (!url.isEmpty()) {
+                url = url.toLowerCase();
+                
+                // Créer ou récupérer la liste des mappings pour cette URL
+                List<HttpMethodMapping> mappings = urlMappings.get(url);
+                if (mappings == null) {
+                    mappings = new ArrayList<>();
+                    urlMappings.put(url, mappings);
+                    urlClasses.put(url, clazz);
+                    controllerInstances.put(url, instance);
+                }
+                
+                // Ajouter le nouveau mapping
+                mappings.add(new HttpMethodMapping(method, httpMethod));
+                
+                System.out.println("Mapping " + httpMethod + ": " + url + " -> " + 
+                                 clazz.getSimpleName() + "." + method.getName());
+            }
         }
     }
-}
 
-   private void storeInContext(Map<String, HttpMethodMapping> urlMappings, 
-                           Map<String, Class<?>> urlClasses,
-                           Map<String, Object> controllerInstances) {
-    getServletContext().setAttribute("urlMappings", urlMappings);
-    getServletContext().setAttribute("urlClasses", urlClasses);
-    getServletContext().setAttribute("controllerInstances", controllerInstances);
-}
+    private void storeInContext(Map<String, List<HttpMethodMapping>> urlMappings, 
+                                Map<String, Class<?>> urlClasses,
+                                Map<String, Object> controllerInstances) {
+        getServletContext().setAttribute("urlMappings", urlMappings);
+        getServletContext().setAttribute("urlClasses", urlClasses);
+        getServletContext().setAttribute("controllerInstances", controllerInstances);
+    }
 
     @Override
-protected void service(HttpServletRequest request, HttpServletResponse response)
-        throws ServletException, IOException {
-    response.setContentType("text/html;charset=UTF-8");
+    protected void service(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        response.setContentType("text/html;charset=UTF-8");
 
-    String requestMethod = request.getMethod(); // "GET", "POST", etc.
-    System.out.println("=== NOUVELLE REQUÊTE ===");
-    System.out.println("Méthode HTTP: " + requestMethod);
-    
-    String path = extractRequestPath(request);
-    String cleanPath = normalizePath(path);
-    System.out.println("URL demandée: " + cleanPath);
-
-    ControllerMatch match = findControllerMatch(cleanPath);
-    
-    if (match.matchedUrl != null) {
-        // Vérifier si la méthode HTTP correspond
-        HttpMethodMapping mapping = getUrlMappings().get(match.matchedUrl);
+        String requestMethod = request.getMethod();
+        System.out.println("=== NOUVELLE REQUÊTE ===");
+        System.out.println("Méthode HTTP: " + requestMethod);
         
-        if (mapping != null && !checkHttpMethod(mapping.httpMethod, requestMethod)) {
-            // Méthode HTTP incorrecte
-            System.out.println("ERREUR: Méthode " + requestMethod + " non autorisée (attendu: " + 
-                             mapping.httpMethod + ")");
-            sendMethodNotAllowed(response, mapping.httpMethod, requestMethod, match.matchedUrl);
-            return;
+        String path = extractRequestPath(request);
+        String cleanPath = normalizePath(path);
+        System.out.println("URL demandée: " + cleanPath);
+
+        ControllerMatch match = findControllerMatch(cleanPath);
+        
+        if (match.matchedUrl != null) {
+            // Trouver la méthode qui correspond au verbe HTTP
+            List<HttpMethodMapping> mappings = getUrlMappings().get(match.matchedUrl);
+            HttpMethodMapping selectedMapping = null;
+            
+            if (mappings != null) {
+                // Chercher d'abord une correspondance exacte
+                for (HttpMethodMapping mapping : mappings) {
+                    if (checkHttpMethod(mapping.httpMethod, requestMethod)) {
+                        selectedMapping = mapping;
+                        break;
+                    }
+                }
+                
+                // Si pas trouvé, chercher "ANY"
+                if (selectedMapping == null) {
+                    for (HttpMethodMapping mapping : mappings) {
+                        if ("ANY".equals(mapping.httpMethod)) {
+                            selectedMapping = mapping;
+                            break;
+                        }
+                    }
+                }
+            }
+            
+            if (selectedMapping == null) {
+                // Méthode HTTP non autorisée
+                String allowedMethods = getAllowedMethods(mappings);
+                System.out.println("ERREUR: Méthode " + requestMethod + " non autorisée");
+                sendMethodNotAllowed(response, allowedMethods, requestMethod, match.matchedUrl);
+                return;
+            }
+            
+            // Mettre le mapping sélectionné dans l'objet match
+            match.mapping = selectedMapping;
+            handleControllerRequest(match, request, response);
+        } else {
+            handleStaticFiles(cleanPath, request, response);
         }
-        
-        handleControllerRequest(match, request, response);
-    } else {
-        handleStaticFiles(cleanPath, request, response);
     }
-}
 
-    // Classe interne pour stocker le résultat de la recherche
-  private static class ControllerMatch {
-    String matchedUrl;
-    String extractedId;
-    Map<String, String> urlParams;  // Pour les paramètres {nom}
-    
-    ControllerMatch(String matchedUrl, String extractedId, Map<String, String> urlParams) {
-        this.matchedUrl = matchedUrl;
-        this.extractedId = extractedId;
-        this.urlParams = urlParams != null ? urlParams : new HashMap<>();
+    // Classe interne modifiée pour inclure le mapping
+    private static class ControllerMatch {
+        String matchedUrl;
+        String extractedId;
+        Map<String, String> urlParams;
+        HttpMethodMapping mapping;  // Ajouté pour stocker la méthode sélectionnée
+        
+        ControllerMatch(String matchedUrl, String extractedId, Map<String, String> urlParams) {
+            this.matchedUrl = matchedUrl;
+            this.extractedId = extractedId;
+            this.urlParams = urlParams != null ? urlParams : new HashMap<>();
+        }
     }
-}
 
     private ControllerMatch findControllerMatch(String requestedPath) {
-        Map<String,HttpMethodMapping> urlMappings = getUrlMappings();
+        Map<String, List<HttpMethodMapping>> urlMappings = getUrlMappings();
         if (urlMappings == null) {
             return new ControllerMatch(null, null, null);
         }
@@ -150,22 +184,20 @@ protected void service(HttpServletRequest request, HttpServletResponse response)
             return new ControllerMatch(requestedPath, null, null);
         }
 
-       Map<String, String> urlParams = new HashMap<>();
-         String matchedUrl = findUrlWithBraces(requestedPath, urlMappings.keySet(), urlParams);
-            if (matchedUrl != null) {
-                return new ControllerMatch(matchedUrl, null, urlParams);
-            }
+        Map<String, String> urlParams = new HashMap<>();
+        String matchedUrl = findUrlWithBraces(requestedPath, urlMappings.keySet(), urlParams);
+        if (matchedUrl != null) {
+            return new ControllerMatch(matchedUrl, null, urlParams);
+        }
 
         // 2. Chercher pattern avec ID (format: /motif/id)
         matchedUrl = findUrlWithId(requestedPath, urlMappings.keySet());
         if (matchedUrl != null) {
             String extractedId = extractIdFromUrl(requestedPath, matchedUrl);
-            return new ControllerMatch(matchedUrl, extractedId,null);
+            return new ControllerMatch(matchedUrl, extractedId, null);
         }
 
-           
-
-        return new ControllerMatch(null, null,null);
+        return new ControllerMatch(null, null, null);
     }
 
     private String findUrlWithId(String requestedPath, Set<String> availableUrls) {
@@ -195,35 +227,34 @@ protected void service(HttpServletRequest request, HttpServletResponse response)
         return null;
     }
 
-  private void handleControllerRequest(ControllerMatch match, HttpServletRequest request,
-        HttpServletResponse response) throws ServletException, IOException {
-    
-    System.out.println("Contrôleur trouvé: " + match.matchedUrl);
-    
-    HttpMethodMapping mapping = getUrlMappings().get(match.matchedUrl);
-    if (mapping != null) {
-        System.out.println("Méthode HTTP autorisée: " + mapping.httpMethod);
-    }
-    
-    if (match.extractedId != null) {
-        System.out.println("  ID simple: " + match.extractedId);
-    }
-    if (!match.urlParams.isEmpty()) {
-        System.out.println("  Paramètres {}: " + match.urlParams);
-    }
-
-    try {
-        Method method = mapping.method;
-        Object controllerInstance = getControllerInstances().get(match.matchedUrl);
+    private void handleControllerRequest(ControllerMatch match, HttpServletRequest request,
+            HttpServletResponse response) throws ServletException, IOException {
         
-        Object[] parameters = prepareMethodParameters(method, request, match.extractedId, match.urlParams);
-        Object result = method.invoke(controllerInstance, parameters);
+        System.out.println("Contrôleur trouvé: " + match.matchedUrl);
+        
+        if (match.mapping != null) {
+            System.out.println("Méthode HTTP autorisée: " + match.mapping.httpMethod);
+        }
+        
+        if (match.extractedId != null) {
+            System.out.println("  ID simple: " + match.extractedId);
+        }
+        if (!match.urlParams.isEmpty()) {
+            System.out.println("  Paramètres {}: " + match.urlParams);
+        }
 
-        handleControllerResult(match, method, result, parameters, request, response);
-    } catch (Exception e) {
-        throw new ServletException("Erreur exécution contrôleur", e);
+        try {
+            Method method = match.mapping.method;
+            Object controllerInstance = getControllerInstances().get(match.matchedUrl);
+            
+            Object[] parameters = prepareMethodParameters(method, request, match.extractedId, match.urlParams);
+            Object result = method.invoke(controllerInstance, parameters);
+
+            handleControllerResult(match, method, result, parameters, request, response);
+        } catch (Exception e) {
+            throw new ServletException("Erreur exécution contrôleur", e);
+        }
     }
-}
 
     private Object[] prepareMethodParameters(Method method, HttpServletRequest request, String extractedId,
             Map<String, String> urlParams) {
@@ -239,37 +270,36 @@ protected void service(HttpServletRequest request, HttpServletResponse response)
     }
 
     private Object getParameterValue(java.lang.reflect.Parameter param, Class<?> paramType,
-            HttpServletRequest request, String extractedId, int paramIndex,Map<String, String> urlParams) {
+            HttpServletRequest request, String extractedId, int paramIndex, Map<String, String> urlParams) {
         
-
-            System.out.println("=== DEBUG getParameterValue ===");
-    System.out.println("  Paramètre: " + param.getName() + " (" + paramType.getSimpleName() + ")");
-    System.out.println("  extractedId: " + extractedId);
-    System.out.println("  urlParams: " + urlParams);
-    System.out.println("  paramIndex: " + paramIndex); 
-    
-           if (urlParams != null && !urlParams.isEmpty()) {
-        // Convertir les valeurs en liste pour accéder par position
-        List<String> paramValues = new ArrayList<>(urlParams.values());
+        System.out.println("=== DEBUG getParameterValue ===");
+        System.out.println("  Paramètre: " + param.getName() + " (" + paramType.getSimpleName() + ")");
+        System.out.println("  extractedId: " + extractedId);
+        System.out.println("  urlParams: " + urlParams);
+        System.out.println("  paramIndex: " + paramIndex);
         
-        // Vérifier si on a assez de paramètres pour cette position
-        if (paramIndex < paramValues.size()) {
-            String value = paramValues.get(paramIndex);
-            System.out.println("  Injection par position " + paramIndex + ": " + value);
-            Object converted = convertParameter(value, paramType);
-            System.out.println("  Converti en: " + converted + " (" + 
-                             (converted != null ? converted.getClass().getSimpleName() : "null") + ")");
-            return converted;
+        if (urlParams != null && !urlParams.isEmpty()) {
+            // Convertir les valeurs en liste pour accéder par position
+            List<String> paramValues = new ArrayList<>(urlParams.values());
+            
+            // Vérifier si on a assez de paramètres pour cette position
+            if (paramIndex < paramValues.size()) {
+                String value = paramValues.get(paramIndex);
+                System.out.println("  Injection par position " + paramIndex + ": " + value);
+                Object converted = convertParameter(value, paramType);
+                System.out.println("  Converti en: " + converted + " (" + 
+                                 (converted != null ? converted.getClass().getSimpleName() : "null") + ")");
+                return converted;
+            }
         }
-    }      
+        
         // 1. Vérifier annotation @Param (priorité haute)
         if (param.isAnnotationPresent(com.myframework.annotation.Param.class)) {
             String paramName = param.getAnnotation(com.myframework.annotation.Param.class).value();
             String value = request.getParameter(paramName);
             return convertParameter(value, paramType);
         }
-
-     
+        
         // 2. Vérifier si c'est le premier paramètre et qu'on a un ID extrait
         if (paramIndex == 0 && extractedId != null) {
             System.out.println("ID injecté dans paramètre " + param.getName() + ": " + extractedId);
@@ -462,12 +492,22 @@ protected void service(HttpServletRequest request, HttpServletResponse response)
     }
 
     private void displayAllMappedUrls(PrintWriter out) {
-        Map<String,HttpMethodMapping> allMappings = getUrlMappings();
+        Map<String, List<HttpMethodMapping>> allMappings = getUrlMappings();
         if (allMappings != null && !allMappings.isEmpty()) {
             out.println("<h3>Toutes les URLs mappées:</h3>");
             out.println("<ul>");
-            for (String mappedUrl : allMappings.keySet()) {
-                out.println("<li><a href=\"" + mappedUrl + "\">" + mappedUrl + "</a></li>");
+            for (Map.Entry<String, List<HttpMethodMapping>> entry : allMappings.entrySet()) {
+                String url = entry.getKey();
+                List<HttpMethodMapping> mappings = entry.getValue();
+                
+                out.print("<li>" + url + " [");
+                for (int i = 0; i < mappings.size(); i++) {
+                    out.print(mappings.get(i).httpMethod);
+                    if (i < mappings.size() - 1) {
+                        out.print(", ");
+                    }
+                }
+                out.println("]</li>");
             }
             out.println("</ul>");
         }
@@ -507,10 +547,9 @@ protected void service(HttpServletRequest request, HttpServletResponse response)
         return clean;
     }
     
-
     @SuppressWarnings("unchecked")
-    private Map<String, HttpMethodMapping> getUrlMappings() {
-        return (Map<String, HttpMethodMapping>) getServletContext().getAttribute("urlMappings");
+    private Map<String, List<HttpMethodMapping>> getUrlMappings() {
+        return (Map<String, List<HttpMethodMapping>>) getServletContext().getAttribute("urlMappings");
     }
 
     @SuppressWarnings("unchecked")
@@ -588,111 +627,117 @@ protected void service(HttpServletRequest request, HttpServletResponse response)
 
     private String findUrlWithBraces(String requestedPath, Set<String> availableUrls, 
                                 Map<String, String> urlParams) {
-    for (String pattern : availableUrls) {
-        if (pattern.contains("{") && pattern.contains("}")) {
-            if (matchBracesPattern(requestedPath, pattern, urlParams)) {
-                System.out.println("Pattern avec {} trouvé: " + pattern);
-                return pattern;
+        for (String pattern : availableUrls) {
+            if (pattern.contains("{") && pattern.contains("}")) {
+                if (matchBracesPattern(requestedPath, pattern, urlParams)) {
+                    System.out.println("Pattern avec {} trouvé: " + pattern);
+                    return pattern;
+                }
             }
         }
+        return null;
     }
-    return null;
-}
 
-private boolean matchBracesPattern(String requestedPath, String pattern, 
-                                  Map<String, String> params) {
-   
+    private boolean matchBracesPattern(String requestedPath, String pattern, 
+                                      Map<String, String> params) {
+        if (requestedPath.contains("{") || requestedPath.contains("}")) {
+            return false;
+        }
 
-    if (requestedPath.contains("{") || requestedPath.contains("}")) {
+        String regex = pattern;
+        regex = regex.replace(".", "\\.");
+        regex = regex.replaceAll("\\{[^}]+\\}", "([^/]+)");
+        regex = "^" + regex + "$";
+        
+        java.util.regex.Pattern p = java.util.regex.Pattern.compile(regex);
+        java.util.regex.Matcher m = p.matcher(requestedPath);
+        
+        if (m.matches()) {
+            List<String> paramNames = extractParamNamesFromPattern(pattern);
+            
+            for (int i = 0; i < paramNames.size(); i++) {
+                String paramName = paramNames.get(i);
+                String paramValue = m.group(i + 1);
+                params.put(paramName, paramValue);
+                System.out.println("   - " + paramName + " = " + paramValue);
+            }
+            
+            return true;
+        }
+        
         return false;
     }
 
-    
-    String regex = pattern;
-    
- 
-    regex = regex.replace(".", "\\.");
-    
-    // 2. Remplacer les {param} par des groupes de capture
-    regex = regex.replaceAll("\\{[^}]+\\}", "([^/]+)");
-    
-    // 3. Ajouter les ancres
-    regex = "^" + regex + "$";
-    
-    // Tester la correspondance
-    java.util.regex.Pattern p = java.util.regex.Pattern.compile(regex);
-    java.util.regex.Matcher m = p.matcher(requestedPath);
-    
-    if (m.matches()) {
-        // Extraire les noms des paramètres
-        List<String> paramNames = extractParamNamesFromPattern(pattern);
+    private List<String> extractParamNamesFromPattern(String pattern) {
+        List<String> paramNames = new ArrayList<>();
+        java.util.regex.Pattern p = java.util.regex.Pattern.compile("\\{([^}]+)\\}");
+        java.util.regex.Matcher m = p.matcher(pattern);
         
-        // Extraire les valeurs
-        for (int i = 0; i < paramNames.size(); i++) {
-            String paramName = paramNames.get(i);
-            String paramValue = m.group(i + 1);
-            params.put(paramName, paramValue);
-            System.out.println("   - " + paramName + " = " + paramValue);
+        while (m.find()) {
+            paramNames.add(m.group(1));
         }
         
-        return true;
+        return paramNames;
     }
     
-    return false;
-}
+    private boolean checkHttpMethod(String allowedMethod, String requestMethod) {
+        if ("ANY".equals(allowedMethod)) return true;
+        return allowedMethod.equalsIgnoreCase(requestMethod);
+    }
 
-private List<String> extractParamNamesFromPattern(String pattern) {
-    List<String> paramNames = new ArrayList<>();
-    java.util.regex.Pattern p = java.util.regex.Pattern.compile("\\{([^}]+)\\}");
-    java.util.regex.Matcher m = p.matcher(pattern);
-    
-    while (m.find()) {
-        paramNames.add(m.group(1));
+    private String getAllowedMethods(List<HttpMethodMapping> mappings) {
+        if (mappings == null || mappings.isEmpty()) {
+            return "Aucune";
+        }
+        
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < mappings.size(); i++) {
+            HttpMethodMapping mapping = mappings.get(i);
+            sb.append(mapping.httpMethod);
+            if (i < mappings.size() - 1) {
+                sb.append(", ");
+            }
+        }
+        return sb.toString();
     }
-    
-    return paramNames;
-}
-private boolean checkHttpMethod(String allowedMethod, String requestMethod) {
-    if ("ANY".equals(allowedMethod)) return true;
-    return allowedMethod.equalsIgnoreCase(requestMethod);
-}
 
-private void sendMethodNotAllowed(HttpServletResponse response, 
-                                 String allowedMethod, String requestMethod,
-                                 String url) throws IOException {
-    response.setStatus(405); // Method Not Allowed
-    response.setContentType("text/html;charset=UTF-8");
-    
-    PrintWriter out = response.getWriter();
-    out.println("<!DOCTYPE html>");
-    out.println("<html><head><meta charset=\"UTF-8\"><title>405 Method Not Allowed</title></head>");
-    out.println("<body>");
-    out.println("<h1>405 - Méthode non autorisée</h1>");
-    out.println("<p>URL: " + url + "</p>");
-    out.println("<p>Méthode utilisée: <strong>" + requestMethod + "</strong></p>");
-    out.println("<p>Méthode(s) autorisée(s): <strong>" + allowedMethod + "</strong></p>");
-    
-    if ("GET".equals(requestMethod) && "POST".equals(allowedMethod)) {
-        out.println("<h3>Solution :</h3>");
-        out.println("<p>Cette URL nécessite un formulaire avec method=\"post\"</p>");
-        out.println("<pre>&lt;form action=\"" + url + "\" method=\"post\"&gt;");
-        out.println("  &lt;!-- champs du formulaire --&gt;");
-        out.println("  &lt;button type=\"submit\"&gt;Envoyer&lt;/button&gt;");
-        out.println("&lt;/form&gt;</pre>");
-    } else if ("POST".equals(requestMethod) && "GET".equals(allowedMethod)) {
-        out.println("<h3>Solution :</h3>");
-        out.println("<p>Utilisez un lien simple : <a href=\"" + url + "\">" + url + "</a></p>");
+    private void sendMethodNotAllowed(HttpServletResponse response, 
+                                     String allowedMethods, String requestMethod,
+                                     String url) throws IOException {
+        response.setStatus(405);
+        response.setContentType("text/html;charset=UTF-8");
+        
+        PrintWriter out = response.getWriter();
+        out.println("<!DOCTYPE html>");
+        out.println("<html><head><meta charset=\"UTF-8\"><title>405 Method Not Allowed</title></head>");
+        out.println("<body>");
+        out.println("<h1>405 - Méthode non autorisée</h1>");
+        out.println("<p>URL: " + url + "</p>");
+        out.println("<p>Méthode utilisée: <strong>" + requestMethod + "</strong></p>");
+        out.println("<p>Méthode(s) autorisée(s): <strong>" + allowedMethods + "</strong></p>");
+        
+        if ("GET".equals(requestMethod) && allowedMethods.contains("POST")) {
+            out.println("<h3>Solution :</h3>");
+            out.println("<p>Cette URL nécessite un formulaire avec method=\"post\"</p>");
+            out.println("<pre>&lt;form action=\"" + url + "\" method=\"post\"&gt;");
+            out.println("  &lt;!-- champs du formulaire --&gt;");
+            out.println("  &lt;button type=\"submit\"&gt;Envoyer&lt;/button&gt;");
+            out.println("&lt;/form&gt;</pre>");
+        } else if ("POST".equals(requestMethod) && allowedMethods.contains("GET")) {
+            out.println("<h3>Solution :</h3>");
+            out.println("<p>Utilisez un lien simple : <a href=\"" + url + "\">" + url + "</a></p>");
+        }
+        
+        out.println("</body></html>");
     }
     
-    out.println("</body></html>");
-}
-private static class HttpMethodMapping {
-    Method method;
-    String httpMethod; // "GET", "POST", "ANY"
-    
-    HttpMethodMapping(Method method, String httpMethod) {
-        this.method = method;
-        this.httpMethod = httpMethod;
+    private static class HttpMethodMapping {
+        Method method;
+        String httpMethod;
+        
+        HttpMethodMapping(Method method, String httpMethod) {
+            this.method = method;
+            this.httpMethod = httpMethod;
+        }
     }
-}
 }
