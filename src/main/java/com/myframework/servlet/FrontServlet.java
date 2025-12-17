@@ -3,6 +3,7 @@ package com.myframework.servlet;
 import java.io.*;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
@@ -250,6 +251,23 @@ public class FrontServlet extends HttpServlet {
             Object[] parameters = prepareMethodParameters(method, request, match.extractedId, match.urlParams);
             Object result = method.invoke(controllerInstance, parameters);
 
+           
+        
+        // SPRINT 8: Traitement spécial pour ModelView
+        if (result instanceof ModelView) {
+            ModelView modelView = (ModelView) result;
+            
+            // Injecter les paramètres de la requête dans le ModelView
+            populateModelViewFromRequest(request, modelView);
+            
+            // Injecter aussi les paramètres d'URL
+            if (!match.urlParams.isEmpty()) {
+                for (Map.Entry<String, String> entry : match.urlParams.entrySet()) {
+                    modelView.addObject(entry.getKey(), entry.getValue());
+                }
+            }
+        }
+
             handleControllerResult(match, method, result, parameters, request, response);
         } catch (Exception e) {
             throw new ServletException("Erreur exécution contrôleur", e);
@@ -358,11 +376,25 @@ public class FrontServlet extends HttpServlet {
             viewName += ".jsp";
         }
 
-        // Ajouter toutes les données comme attributs
-        for (Map.Entry<String, Object> entry : modelView.getData().entrySet()) {
-            request.setAttribute(entry.getKey(), entry.getValue());
+         Map<String, Object> viewData = modelView.getData();
+    
+    // Boucler sur toutes les entrées de la Map
+    for (Map.Entry<String, Object> entry : viewData.entrySet()) {
+        String paramName = entry.getKey();
+        Object paramValue = entry.getValue();
+        
+        // Ajouter comme attribut de requête pour qu'il soit accessible dans la JSP
+        request.setAttribute(paramName, paramValue);
+        
+        // SPRINT 8: Ajouter aussi comme paramètre de requête si c'est une String
+        // (pour compatibilité avec request.getParameter())
+        if (paramValue != null) {
+            request.setAttribute(paramName, paramValue);
+            System.out.println("SPRINT 8 - Donnée ModelView injectée: " + paramName + " = " + paramValue);
         }
+    }
 
+       
         String viewPath = "/WEB-INF/views/" + viewName;
         System.out.println("Forward vers: " + viewPath);
         request.getRequestDispatcher(viewPath).forward(request, response);
@@ -740,4 +772,38 @@ public class FrontServlet extends HttpServlet {
             this.httpMethod = httpMethod;
         }
     }
+
+    /**
+ * SPRINT 8: Récupère tous les paramètres de la requête et les ajoute au ModelView
+ */
+private void populateModelViewFromRequest(HttpServletRequest request, ModelView modelView) {
+    Enumeration<String> parameterNames = request.getParameterNames();
+    
+    while (parameterNames.hasMoreElements()) {
+        String paramName = parameterNames.nextElement();
+        String[] paramValues = request.getParameterValues(paramName);
+        
+        if (paramValues != null && paramValues.length > 0) {
+            if (paramValues.length == 1) {
+                // Un seul valeur = String simple
+                modelView.addObject(paramName, paramValues[0]);
+                System.out.println("SPRINT 8 - Paramètre ajouté: " + paramName + " = " + paramValues[0]);
+            } else {
+                // Plusieurs valeurs = tableau
+                modelView.addObject(paramName, paramValues);
+                System.out.println("SPRINT 8 - Paramètre tableau ajouté: " + paramName + " = " + Arrays.toString(paramValues));
+            }
+        }
+    }
+    
+    // Ajouter aussi les attributs de requête
+    Enumeration<String> attributeNames = request.getAttributeNames();
+    while (attributeNames.hasMoreElements()) {
+        String attrName = attributeNames.nextElement();
+        Object attrValue = request.getAttribute(attrName);
+        if (!modelView.getData().containsKey(attrName)) {
+            modelView.addObject(attrName, attrValue);
+        }
+    }
+}
 }
