@@ -1,9 +1,11 @@
 package com.myframework.servlet;
 
 import java.io.*;
-import java.lang.reflect.Method;
+import java.lang.reflect.*;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Date;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
@@ -295,6 +297,20 @@ public class FrontServlet extends HttpServlet {
         System.out.println("  extractedId: " + extractedId);
         System.out.println("  urlParams: " + urlParams);
         System.out.println("  paramIndex: " + paramIndex);
+
+
+        if (!isSimpleType(paramType)) {
+        System.out.println("  → Tentative de création d'objet " + paramType.getSimpleName());
+        try {
+            Object obj = createObjectFromRequest(paramType, request);
+            System.out.println("  → Objet créé: " + obj);
+            return obj;
+        } catch (Exception e) {
+            System.err.println("  → Erreur création objet: " + e.getMessage());
+            e.printStackTrace();
+            return null;
+        }
+    }
         
         if (urlParams != null && !urlParams.isEmpty()) {
             // Convertir les valeurs en liste pour accéder par position
@@ -806,4 +822,83 @@ private void populateModelViewFromRequest(HttpServletRequest request, ModelView 
         }
     }
 }
+private boolean isSimpleType(Class<?> type) {
+    return type.equals(String.class) ||
+           type.equals(Integer.class) || type.equals(int.class) ||
+           type.equals(Long.class) || type.equals(long.class) ||
+           type.equals(Double.class) || type.equals(double.class) ||
+           type.equals(Boolean.class) || type.equals(boolean.class) ||
+           type.equals(HttpServletRequest.class) ||
+           type.isPrimitive(); // tous les types primitifs
+}
+/**
+ * SPRINT 8 BIS : Crée un objet à partir des paramètres de la requête
+ */
+private Object createObjectFromRequest(Class<?> clazz, HttpServletRequest request) 
+        throws Exception {
+    
+    // Créer une instance de la classe
+    Object instance = clazz.getDeclaredConstructor().newInstance();
+    
+    // Récupérer tous les paramètres
+    Map<String, String[]> parameters = request.getParameterMap();
+    
+    // Parcourir tous les champs de la classe
+    for (Field field : clazz.getDeclaredFields()) {
+        field.setAccessible(true);
+        String fieldName = field.getName();
+        
+        // Chercher le paramètre correspondant
+        String[] values = parameters.get(fieldName);
+        
+        if (values != null && values.length > 0) {
+            setFieldValue(field, instance, values[0]);
+            System.out.println("    Champ " + fieldName + " = " + values[0]);
+        }
+    }
+    
+    return instance;
+}
+
+/**
+ * SPRINT 8 BIS : Définit la valeur d'un champ avec conversion de type
+ */
+private void setFieldValue(Field field, Object instance, String value) 
+        throws IllegalAccessException {
+    
+    if (value == null || value.trim().isEmpty()) {
+        return;
+    }
+    
+    Class<?> type = field.getType();
+    
+    try {
+        if (type.equals(String.class)) {
+            field.set(instance, value);
+        } else if (type.equals(Integer.class) || type.equals(int.class)) {
+            field.set(instance, Integer.parseInt(value));
+        } else if (type.equals(Long.class) || type.equals(long.class)) {
+            field.set(instance, Long.parseLong(value));
+        } else if (type.equals(Double.class) || type.equals(double.class)) {
+            field.set(instance, Double.parseDouble(value));
+        } else if (type.equals(Float.class) || type.equals(float.class)) {
+            field.set(instance, Float.parseFloat(value));
+        } else if (type.equals(Boolean.class) || type.equals(boolean.class)) {
+            field.set(instance, Boolean.parseBoolean(value));
+        } else if (type.isEnum()) {
+            @SuppressWarnings("unchecked")
+            Enum<?> enumValue = Enum.valueOf((Class<Enum>) type, value);
+            field.set(instance, enumValue);
+        } else if (type.equals(Date.class)) {
+            // Format simple pour commencer
+            SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd");
+            field.set(instance, sdf.parse(value));
+        }
+        // Note: Pour les objets imbriqués, on fera plus tard
+    } catch (Exception e) {
+        System.err.println("Erreur conversion champ " + field.getName() + 
+                         " (" + type.getSimpleName() + "): " + value);
+    }
+}
+
 }
