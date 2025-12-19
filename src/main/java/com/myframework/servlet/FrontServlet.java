@@ -12,9 +12,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import com.myframework.util.ControllerScanner;
-
-import com.myframework.core.ModelView;
+import com.myframework.util.*;
+import com.myframework.annotation.Json;
+import com.myframework.core.*;
 
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
@@ -371,7 +371,16 @@ public class FrontServlet extends HttpServlet {
         
         if (result instanceof ModelView) {
             handleModelViewResult((ModelView) result, match.extractedId, request, response);
-        } else if (result instanceof String) {
+        } 
+        boolean isJson = method.isAnnotationPresent(Json.class);
+
+        if(isJson) {
+        System.out.println("  → @Json détecté → JSON");
+        handleJsonResponse(result, response);
+        return;
+        }
+        
+        if (result instanceof String) {
             displayResult(match, method, (String) result, parameters, request, response);
         } else {
             displaySimpleResult(result, response);
@@ -900,5 +909,24 @@ private void setFieldValue(Field field, Object instance, String value)
                          " (" + type.getSimpleName() + "): " + value);
     }
 }
-
+private void handleJsonResponse(Object result, HttpServletResponse response) 
+        throws IOException {
+    
+    response.setContentType("application/json");
+    response.setCharacterEncoding("UTF-8");
+    
+    PrintWriter out = response.getWriter();
+    
+    if (result == null) {
+        out.write("null");
+        return;
+    }
+    
+    // Utilisation de JsonUtil
+    String json = JsonUtil.toJson(result);
+    out.write(json);
+    
+    System.out.println("JSON généré: " + 
+        (json.length() > 100 ? json.substring(0, 100) + "..." : json));
+}
 }
