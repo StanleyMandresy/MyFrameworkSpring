@@ -12,8 +12,10 @@ import java.util.Set;
 
 import com.myframework.util.ControllerScanner;
 import com.myframework.util.FileUploadHandler;
+import com.myframework.util.JsonUtil;
 import com.myframework.util.UploadConfig;
 import com.myframework.core.ModelView;
+import com.myframework.annotation.Json;
 
 import jakarta.servlet.*;
 import jakarta.servlet.annotation.MultipartConfig;
@@ -1042,6 +1044,26 @@ private void setFieldValue(Field field, Object instance, String value)
         System.err.println("Erreur conversion " + field.getName() + " (" + 
                          type.getSimpleName() + "): '" + value + "'");
     }
+}
+private void handleJsonResponse(Object result, HttpServletResponse response) 
+        throws IOException {
+    
+    response.setContentType("application/json");
+    response.setCharacterEncoding("UTF-8");
+    
+    PrintWriter out = response.getWriter();
+    
+    if (result == null) {
+        out.write("null");
+        return;
+    }
+    
+    // Utilisation de JsonUtil
+    String json = JsonUtil.toJson(result);
+    out.write(json);
+    
+    System.out.println("JSON généré: " + 
+        (json.length() > 100 ? json.substring(0, 100) + "..." : json));
 }
 private boolean isFileParameter(java.lang.reflect.Parameter param, Class<?> paramType) {
 
