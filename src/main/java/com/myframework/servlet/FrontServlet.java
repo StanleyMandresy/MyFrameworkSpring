@@ -299,10 +299,22 @@ public class FrontServlet extends HttpServlet {
         System.out.println("  paramIndex: " + paramIndex);
 
 
+        // 1. Vérifier annotation @Param (priorité haute)
+        if (param.isAnnotationPresent(com.myframework.annotation.Param.class)) {
+            String paramName = param.getAnnotation(com.myframework.annotation.Param.class).value();
+            String value = request.getParameter(paramName);
+            return convertParameter(value, paramType);
+        }
+
         if (!isSimpleType(paramType)) {
-        System.out.println("  → Tentative de création d'objet " + paramType.getSimpleName());
+        System.out.println("  → Détection objet " + paramType.getSimpleName());
         try {
-            Object obj = createObjectFromRequest(paramType, request);
+            // Récupérer tous les paramètres
+            Map<String, String[]> allParams = request.getParameterMap();
+            System.out.println("  → Paramètres disponibles: " + allParams.keySet());
+            
+            // Créer l'objet récursivement
+            Object obj = createObjectFromRequest(paramType, allParams, "");
             System.out.println("  → Objet créé: " + obj);
             return obj;
         } catch (Exception e) {
@@ -327,12 +339,7 @@ public class FrontServlet extends HttpServlet {
             }
         }
         
-        // 1. Vérifier annotation @Param (priorité haute)
-        if (param.isAnnotationPresent(com.myframework.annotation.Param.class)) {
-            String paramName = param.getAnnotation(com.myframework.annotation.Param.class).value();
-            String value = request.getParameter(paramName);
-            return convertParameter(value, paramType);
-        }
+        
         
         // 2. Vérifier si c'est le premier paramètre et qu'on a un ID extrait
         if (paramIndex == 0 && extractedId != null) {
@@ -832,37 +839,109 @@ private void populateModelViewFromRequest(HttpServletRequest request, ModelView 
     }
 }
 private boolean isSimpleType(Class<?> type) {
-    return type.equals(String.class) ||
-           type.equals(Integer.class) || type.equals(int.class) ||
-           type.equals(Long.class) || type.equals(long.class) ||
-           type.equals(Double.class) || type.equals(double.class) ||
-           type.equals(Boolean.class) || type.equals(boolean.class) ||
-           type.equals(HttpServletRequest.class) ||
-           type.isPrimitive(); // tous les types primitifs
+    // Types Java standards (packages java.lang, java.util, etc.)
+    if (type.getName().startsWith("java.")) {
+        return true;
+    }
+    
+    // Types primitifs
+    if (type.isPrimitive()) {
+        return true;
+    }
+    
+    // HttpServletRequest
+    if (type.equals(HttpServletRequest.class)) {
+        return true;
+    }
+    
+    // Pour nous, tout le reste est un "objet complexe" qu'on peut instancier
+    return false;
 }
 /**
  * SPRINT 8 BIS : Crée un objet à partir des paramètres de la requête
  */
-private Object createObjectFromRequest(Class<?> clazz, HttpServletRequest request) 
+
+private Object createObjectFromRequest(Class<?> clazz, Map<String, String[]> allParams, String prefix) 
         throws Exception {
     
-    // Créer une instance de la classe
+    System.out.println("    → createObjectFromRequest: " + clazz.getSimpleName() + 
+                      " (prefix='" + prefix + "')");
+    
+    // 1. Créer l'instance
     Object instance = clazz.getDeclaredConstructor().newInstance();
     
-    // Récupérer tous les paramètres
-    Map<String, String[]> parameters = request.getParameterMap();
+    // 2. Séparer les paramètres directs et imbriqués
+    Map<String, String[]> directParams = new HashMap<>();
+    Map<String, Map<String, String[]>> nestedParams = new HashMap<>();
     
-    // Parcourir tous les champs de la classe
+    for (Map.Entry<String, String[]> entry : allParams.entrySet()) {
+        String paramName = entry.getKey();
+        
+        // Vérifier si ce paramètre appartient à cet objet
+        if (prefix.length() > 0 && !paramName.startsWith(prefix)) {
+            continue; // Ce paramètre n'est pas pour cet objet
+        }
+        
+        // Enlever le préfixe
+        String cleanName = prefix.length() > 0 ? 
+            paramName.substring(prefix.length()) : paramName;
+        
+        // Vérifier si c'est un paramètre imbriqué (contient un point)
+        if (cleanName.contains(".")) {
+            // Ex: "adresse.rue" → fieldName="adresse", nestedField="rue"
+            String[] parts = cleanName.split("\\.", 2);
+            String fieldName = parts[0];
+            String nestedField = parts[1];
+            
+            if (!nestedParams.containsKey(fieldName)) {
+                nestedParams.put(fieldName, new HashMap<>());
+            }
+            // Stocker avec le nom complet pour la récursion
+            nestedParams.get(fieldName).put(prefix + fieldName + "." + nestedField, entry.getValue());
+        } else {
+            // Paramètre direct
+            directParams.put(cleanName, entry.getValue());
+        }
+    }
+    
+    System.out.println("      Direct: " + directParams.keySet());
+    System.out.println("      Nested: " + nestedParams.keySet());
+    
+    // 3. Traiter les champs directs (simples)
     for (Field field : clazz.getDeclaredFields()) {
         field.setAccessible(true);
         String fieldName = field.getName();
         
-        // Chercher le paramètre correspondant
-        String[] values = parameters.get(fieldName);
+        if (directParams.containsKey(fieldName)) {
+            String[] values = directParams.get(fieldName);
+            if (values != null && values.length > 0) {
+                setFieldValue(field, instance, values[0]);
+                System.out.println("      " + fieldName + " = '" + values[0] + "'");
+            }
+        }
+    }
+    
+    // 4. Traiter les objets imbriqués
+    for (Field field : clazz.getDeclaredFields()) {
+        field.setAccessible(true);
+        String fieldName = field.getName();
+        Class<?> fieldType = field.getType();
         
-        if (values != null && values.length > 0) {
-            setFieldValue(field, instance, values[0]);
-            System.out.println("    Champ " + fieldName + " = " + values[0]);
+        if (nestedParams.containsKey(fieldName)) {
+            System.out.println("      → Traitement champ imbriqué: " + fieldName);
+            
+            // Vérifier si c'est un type simple (on ne peut pas imbriquer des String, int, etc.)
+            if (!isSimpleType(fieldType)) {
+                // Créer l'objet imbriqué récursivement
+                Map<String, String[]> subParams = nestedParams.get(fieldName);
+                Object nestedObject = createObjectFromRequest(fieldType, subParams, prefix + fieldName + ".");
+                
+                // Attacher à l'objet parent
+                field.set(instance, nestedObject);
+                System.out.println("        ✅ " + fieldName + " = " + nestedObject);
+            } else {
+                System.err.println("        ⚠️  " + fieldName + " est un type simple, pas d'imbrication possible");
+            }
         }
     }
     
@@ -893,20 +972,23 @@ private void setFieldValue(Field field, Object instance, String value)
         } else if (type.equals(Float.class) || type.equals(float.class)) {
             field.set(instance, Float.parseFloat(value));
         } else if (type.equals(Boolean.class) || type.equals(boolean.class)) {
-            field.set(instance, Boolean.parseBoolean(value));
+            // Accepter plusieurs formats
+            String lower = value.toLowerCase();
+            boolean boolValue = lower.equals("true") || lower.equals("on") || 
+                               lower.equals("1") || lower.equals("yes");
+            field.set(instance, boolValue);
         } else if (type.isEnum()) {
-            @SuppressWarnings("unchecked")
-            Enum<?> enumValue = Enum.valueOf((Class<Enum>) type, value);
+            // Pour les enums
+            @SuppressWarnings({ "unchecked", "rawtypes" })
+            Enum<?> enumValue = Enum.valueOf((Class<Enum>) type, value.toUpperCase());
             field.set(instance, enumValue);
-        } else if (type.equals(Date.class)) {
-            // Format simple pour commencer
-            SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd");
-            field.set(instance, sdf.parse(value));
+        } else {
+            // Type non géré - on ne peut pas l'instancier à partir d'une String
+            System.err.println("Type non géré: " + type.getName());
         }
-        // Note: Pour les objets imbriqués, on fera plus tard
     } catch (Exception e) {
-        System.err.println("Erreur conversion champ " + field.getName() + 
-                         " (" + type.getSimpleName() + "): " + value);
+        System.err.println("Erreur conversion " + field.getName() + " (" + 
+                         type.getSimpleName() + "): '" + value + "'");
     }
 }
 private void handleJsonResponse(Object result, HttpServletResponse response) 
