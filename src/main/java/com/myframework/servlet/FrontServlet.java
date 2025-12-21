@@ -430,7 +430,16 @@ public class FrontServlet extends HttpServlet {
         
         if (result instanceof ModelView) {
             handleModelViewResult((ModelView) result, match.extractedId, request, response);
-        } else if (result instanceof String) {
+        } 
+        boolean isJson = method.isAnnotationPresent(Json.class);
+
+        if(isJson) {
+        System.out.println("  → @Json détecté → JSON");
+        handleJsonResponse(result, response);
+        return;
+        }
+        
+        if (result instanceof String) {
             displayResult(match, method, (String) result, parameters, request, response);
         } else {
             displaySimpleResult(result, response);
