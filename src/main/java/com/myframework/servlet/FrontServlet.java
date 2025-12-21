@@ -2,30 +2,60 @@ package com.myframework.servlet;
 
 import java.io.*;
 import java.lang.reflect.*;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Date;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import com.myframework.util.*;
-import com.myframework.annotation.Json;
-import com.myframework.core.*;
+import com.myframework.util.ControllerScanner;
+import com.myframework.util.FileUploadHandler;
+import com.myframework.util.UploadConfig;
+import com.myframework.core.ModelView;
 
 import jakarta.servlet.*;
+import jakarta.servlet.annotation.MultipartConfig;
 import jakarta.servlet.http.*;
 
+
+
+@MultipartConfig
 public class FrontServlet extends HttpServlet {
     
     @Override
     public void init() throws ServletException {
         super.init();
+        configureMultipart();
+        
+    
         initializeControllers();
     }
+
+    private void configureMultipart() {
+    jakarta.servlet.MultipartConfigElement multipartConfig = 
+        new jakarta.servlet.MultipartConfigElement(
+            "",
+            UploadConfig.getMaxFileSize(),
+            UploadConfig.getMaxRequestSize(),
+            UploadConfig.getFileSizeThreshold()
+      
+        );
+    
+  
+    try {
+        
+        java.lang.reflect.Method method = getClass().getMethod("setMultipartConfig", 
+            jakarta.servlet.MultipartConfigElement.class);
+        method.invoke(this, multipartConfig);
+    } catch (NoSuchMethodException e) {
+        System.out.println("Méthode setMultipartConfig non disponible, " +
+                         "l'annotation @MultipartConfig sera utilisée");
+    } catch (Exception e) {
+        e.printStackTrace();
+    }
+  }
 
     private void initializeControllers() {
         ControllerScanner scanner = new ControllerScanner();
@@ -255,17 +285,32 @@ public class FrontServlet extends HttpServlet {
 
            
         
-        // SPRINT 8: Traitement spécial pour ModelView
+        
         if (result instanceof ModelView) {
             ModelView modelView = (ModelView) result;
-            
-            // Injecter les paramètres de la requête dans le ModelView
+          
             populateModelViewFromRequest(request, modelView);
             
-            // Injecter aussi les paramètres d'URL
+            
             if (!match.urlParams.isEmpty()) {
                 for (Map.Entry<String, String> entry : match.urlParams.entrySet()) {
                     modelView.addObject(entry.getKey(), entry.getValue());
+                }
+            }
+        }
+
+         if (isMultipartRequest(request)) {
+            String uploadDir =  getServletContext().getInitParameter("uploadDir");
+;
+            Map<String, String> savedPaths = FileUploadHandler.saveAllFiles(request, uploadDir);
+            
+            if (!savedPaths.isEmpty()) {
+                System.out.println("Fichiers sauvegardés: " + savedPaths);
+                
+               
+                if (result instanceof ModelView) {
+                    ModelView mv = (ModelView) result;
+                    mv.addObject("savedFiles", savedPaths);
                 }
             }
         }
@@ -275,6 +320,8 @@ public class FrontServlet extends HttpServlet {
             throw new ServletException("Erreur exécution contrôleur", e);
         }
     }
+
+    
 
     private Object[] prepareMethodParameters(Method method, HttpServletRequest request, String extractedId,
             Map<String, String> urlParams) {
@@ -351,6 +398,11 @@ public class FrontServlet extends HttpServlet {
         if (paramType.equals(HttpServletRequest.class)) {
             return request;
         }
+
+         if (isFileParameter(param, paramType)) {
+        System.out.println("  → Appel FileUploadHandler.handleFileParameter()");
+        return FileUploadHandler.handleFileParameter(param, paramType, request);
+         }   
         
         // 4. Par défaut
         return null;
@@ -991,24 +1043,44 @@ private void setFieldValue(Field field, Object instance, String value)
                          type.getSimpleName() + "): '" + value + "'");
     }
 }
-private void handleJsonResponse(Object result, HttpServletResponse response) 
-        throws IOException {
+private boolean isFileParameter(java.lang.reflect.Parameter param, Class<?> paramType) {
+
+    if (param.isAnnotationPresent(com.myframework.annotation.FileParam.class)) {
+        return true;
+    }
+
+    System.out.println("  Vérification fichier pour paramètre: " + param.getName() + 
+                      ", type: " + paramType.getSimpleName());
     
-    response.setContentType("application/json");
-    response.setCharacterEncoding("UTF-8");
-    
-    PrintWriter out = response.getWriter();
-    
-    if (result == null) {
-        out.write("null");
-        return;
+    if (Map.class.isAssignableFrom(paramType)) {
+        System.out.println("  → C'est une Map, vérification génériques...");
+        
+       
+        String paramName = param.getName().toLowerCase();
+        System.out.println("  → Nom paramètre: " + paramName);
+   
+        boolean isFileMap = paramName.contains("file") || 
+                           paramName.contains("fichier") || 
+                           paramName.contains("upload") || 
+                           paramName.contains("doc") ||
+                           paramName.contains("photo") ||
+                           paramName.contains("image");
+        
+        System.out.println("  → Est fichier? " + isFileMap);
+        return isFileMap;
     }
     
-    // Utilisation de JsonUtil
-    String json = JsonUtil.toJson(result);
-    out.write(json);
     
-    System.out.println("JSON généré: " + 
-        (json.length() > 100 ? json.substring(0, 100) + "..." : json));
+    if (paramType.equals(byte[].class) || paramType.equals(byte[][].class)) {
+        System.out.println("  → Type byte[] détecté");
+        return true;
+    }
+    
+    return false;
+}
+private boolean isMultipartRequest(HttpServletRequest request) {
+    String contentType = request.getContentType();
+    return contentType != null && 
+           contentType.toLowerCase().startsWith("multipart/form-data");
 }
 }
