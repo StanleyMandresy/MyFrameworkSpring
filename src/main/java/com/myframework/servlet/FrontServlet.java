@@ -14,8 +14,10 @@ import com.myframework.util.ControllerScanner;
 import com.myframework.util.FileUploadHandler;
 import com.myframework.util.JsonUtil;
 import com.myframework.util.UploadConfig;
+import com.myframework.util.SessionManager;
 import com.myframework.core.ModelView;
 import com.myframework.annotation.Json;
+import com.myframework.annotation.Session;
 
 import jakarta.servlet.*;
 import jakarta.servlet.annotation.MultipartConfig;
@@ -25,6 +27,8 @@ import jakarta.servlet.http.*;
 
 @MultipartConfig
 public class FrontServlet extends HttpServlet {
+    
+    private static final String SESSION_COOKIE_NAME = "MYFRAMEWORK_SESSION";
     
     @Override
     public void init() throws ServletException {
@@ -263,83 +267,57 @@ public class FrontServlet extends HttpServlet {
     }
 
     private void handleControllerRequest(ControllerMatch match, HttpServletRequest request,
-            HttpServletResponse response) throws ServletException, IOException {
-        
-        System.out.println("Contrôleur trouvé: " + match.matchedUrl);
-        
-        if (match.mapping != null) {
-            System.out.println("Méthode HTTP autorisée: " + match.mapping.httpMethod);
-        }
-        
-        if (match.extractedId != null) {
-            System.out.println("  ID simple: " + match.extractedId);
-        }
-        if (!match.urlParams.isEmpty()) {
-            System.out.println("  Paramètres {}: " + match.urlParams);
-        }
+        HttpServletResponse response) throws ServletException, IOException {
 
-        try {
-            Method method = match.mapping.method;
-            Object controllerInstance = getControllerInstances().get(match.matchedUrl);
-            
-            Object[] parameters = prepareMethodParameters(method, request, match.extractedId, match.urlParams);
-            Object result = method.invoke(controllerInstance, parameters);
+    // 1️⃣ Récupérer ou créer le SessionId
+    String sessionId = getSessionIdFromCookie(request);
 
-           
-        
-        
+    // 2️⃣ Sauvegarder le cookie immédiatement pour le navigateur
+    saveSessionToCookie(sessionId, response);
+
+    // 3️⃣ Récupérer ou créer la Map de session
+    Map<String, Object> sessionMap = SessionManager.getInstance().getOrCreateSession(sessionId);
+
+    // 4️⃣ Passer sessionMap aux paramètres du controller
+    try {
+        Method method = match.mapping.method;
+        Object controllerInstance = getControllerInstances().get(match.matchedUrl);
+
+        Object[] parameters = prepareMethodParameters(method, request, match.extractedId,
+                                                      match.urlParams, sessionMap); // <-- inject sessionMap
+
+        Object result = method.invoke(controllerInstance, parameters);
+
         if (result instanceof ModelView) {
-            ModelView modelView = (ModelView) result;
-          
-            populateModelViewFromRequest(request, modelView);
-            
-            
-            if (!match.urlParams.isEmpty()) {
-                for (Map.Entry<String, String> entry : match.urlParams.entrySet()) {
-                    modelView.addObject(entry.getKey(), entry.getValue());
-                }
-            }
+            ModelView mv = (ModelView) result;
+            populateModelViewFromRequest(request, mv);
         }
 
-         if (isMultipartRequest(request)) {
-            String uploadDir =  getServletContext().getInitParameter("uploadDir");
-;
-            Map<String, String> savedPaths = FileUploadHandler.saveAllFiles(request, uploadDir);
-            
-            if (!savedPaths.isEmpty()) {
-                System.out.println("Fichiers sauvegardés: " + savedPaths);
-                
-               
-                if (result instanceof ModelView) {
-                    ModelView mv = (ModelView) result;
-                    mv.addObject("savedFiles", savedPaths);
-                }
-            }
-        }
+        handleControllerResult(match, method, result, parameters, request, response);
 
-            handleControllerResult(match, method, result, parameters, request, response);
-        } catch (Exception e) {
-            throw new ServletException("Erreur exécution contrôleur", e);
-        }
+    } catch (Exception e) {
+        throw new ServletException("Erreur exécution contrôleur", e);
     }
+}
+
 
     
 
     private Object[] prepareMethodParameters(Method method, HttpServletRequest request, String extractedId,
-            Map<String, String> urlParams) {
+            Map<String, String> urlParams, Map<String, Object> sessionMap) {
         Class<?>[] paramTypes = method.getParameterTypes();
         java.lang.reflect.Parameter[] params = method.getParameters();
         Object[] arguments = new Object[paramTypes.length];
 
         for (int i = 0; i < paramTypes.length; i++) {
-            arguments[i] = getParameterValue(params[i], paramTypes[i], request, extractedId, i, urlParams);
+            arguments[i] = getParameterValue(params[i], paramTypes[i], request, extractedId, i, urlParams, sessionMap);
         }
 
         return arguments;
     }
 
     private Object getParameterValue(java.lang.reflect.Parameter param, Class<?> paramType,
-            HttpServletRequest request, String extractedId, int paramIndex, Map<String, String> urlParams) {
+            HttpServletRequest request, String extractedId, int paramIndex, Map<String, String> urlParams, Map<String, Object> sessionMap) {
         
         System.out.println("=== DEBUG getParameterValue ===");
         System.out.println("  Paramètre: " + param.getName() + " (" + paramType.getSimpleName() + ")");
@@ -347,6 +325,11 @@ public class FrontServlet extends HttpServlet {
         System.out.println("  urlParams: " + urlParams);
         System.out.println("  paramIndex: " + paramIndex);
 
+        // 0. Vérifier annotation @Session (priorité très haute)
+        if (param.isAnnotationPresent(Session.class)) {
+           
+            return sessionMap;
+        }
 
         // 1. Vérifier annotation @Param (priorité haute)
         if (param.isAnnotationPresent(com.myframework.annotation.Param.class)) {
@@ -1104,5 +1087,42 @@ private boolean isMultipartRequest(HttpServletRequest request) {
     String contentType = request.getContentType();
     return contentType != null && 
            contentType.toLowerCase().startsWith("multipart/form-data");
+}
+
+/**
+ * Récupère l'ID de session depuis le cookie de la requête
+ * Si pas de cookie de session, génère un nouvel ID
+ */
+private String getSessionIdFromCookie(HttpServletRequest request) {
+    Cookie[] cookies = request.getCookies();
+    if (cookies != null) {
+        for (Cookie cookie : cookies) {
+            if (SESSION_COOKIE_NAME.equals(cookie.getName())) {
+                String sessionId = cookie.getValue();
+                System.out.println("✔ SessionId trouvé dans le cookie: " + sessionId);
+                return sessionId;
+            }
+        }
+    }
+    
+    // Pas de cookie de session - générer un nouvel ID
+    String newSessionId = java.util.UUID.randomUUID().toString();
+    System.out.println("✔ Nouveau SessionId généré: " + newSessionId);
+    return newSessionId;
+}
+
+/**
+ * Sauvegarde l'ID de session dans un cookie de la réponse
+ */
+private void saveSessionToCookie(String sessionId, HttpServletResponse response) {
+    Cookie sessionCookie = new Cookie(SESSION_COOKIE_NAME, sessionId);
+    
+    // Configuration du cookie
+    sessionCookie.setMaxAge(-1); // Cookie de session (supprimé à la fermeture du navigateur)
+    sessionCookie.setHttpOnly(true); // Non accessible par JavaScript
+    sessionCookie.setPath("/"); // Disponible pour tout le site
+    
+    response.addCookie(sessionCookie);
+    System.out.println("✔ Cookie de session sauvegardé: " + sessionId);
 }
 }
